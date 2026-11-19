@@ -44,6 +44,9 @@ pub use panel::PanelState;
 const HANDLE_SIZE: f32 = 9.0;
 /// Width of the move band along a selection's edge, in DIPs.
 const EDGE_TOLERANCE: f32 = 8.0;
+/// The same band while a drawing tool is active: narrower, so a stroke started just inside
+/// the edge still draws.
+const DRAW_EDGE_TOLERANCE: f32 = 4.0;
 /// Clicking this close to a polygon's first vertex closes it, in DIPs.
 const POLYGON_CLOSE: f32 = 12.0;
 
@@ -59,6 +62,23 @@ enum Drag {
     New,
     Move(Rect),
     Resize(Handle, Rect),
+}
+
+impl Drag {
+    /// Moving or resizing an existing selection, which works in every mode.
+    fn is_frame(self) -> bool {
+        matches!(self, Drag::Move(_) | Drag::Resize(..))
+    }
+}
+
+/// What the pointer is over on a selection's frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FrameHit {
+    Handle(Handle),
+    /// The edge of the active selection.
+    Edge,
+    /// The edge of committed selection `i`.
+    Committed(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,6 +493,17 @@ impl Overlay {
             self.polygon_click(p, e.click_count, cx);
             return;
         }
+        // Editing a selection (handle → resize, edge → move) beats a new one, and in a
+        // drawing tool beats a stroke, so the area can be moved without leaving the tool.
+        if let Some(hit) = self.frame_hit(p) {
+            // Text being typed is finished first, as a click anywhere else would.
+            if self.mode != Mode::Select {
+                self.finish_editing(cx);
+            }
+            self.grab_frame(hit, p, e.modifiers);
+            cx.notify();
+            return;
+        }
         if let Mode::Draw(tool) = self.mode {
             if !self.has_selection() {
                 return; // drawing only works inside a selection (SPEC §3)
@@ -496,32 +527,6 @@ impl Overlay {
             return;
         }
 
-        // Editing the active selection (handle → resize, edge → move) beats a new one.
-        if let Some(b) = self.sel.active.as_ref().filter(|s| s.has_area()).map(|s| s.bounds) {
-            if let Some(h) = selection::hit_test_handle(p, b, self.tol(HANDLE_SIZE / 2.0 + 3.0)) {
-                self.begin_gesture(p, e.modifiers);
-                self.drag = Drag::Resize(h, b);
-                cx.notify();
-                return;
-            }
-            // The interior is excluded so a new selection can start inside an existing one.
-            if selection::is_on_edge(b, p, self.tol(EDGE_TOLERANCE)) {
-                self.begin_gesture(p, e.modifiers);
-                self.drag = Drag::Move(b);
-                cx.notify();
-                return;
-            }
-        }
-        // Grabbing a committed selection's edge makes it the active one.
-        if let Some(i) = self.sel.hit_committed(p, self.tol(EDGE_TOLERANCE)) {
-            self.sel.activate(i);
-            let b = self.sel.active.as_ref().map(|s| s.bounds).unwrap_or_default();
-            self.begin_gesture(p, e.modifiers);
-            self.drag = Drag::Move(b);
-            cx.notify();
-            return;
-        }
-
         if self.with_live(cx, |this| this.editor.begin_text_drag(p)) { return; }
 
         // Empty space: with Ctrl, keep the current selection as another region.
@@ -540,6 +545,37 @@ impl Overlay {
         }
         self.sel.active = Some(Selection::new(self.shape, Rect::from_xywh(p.x, p.y, 0.0, 0.0)));
         cx.notify();
+    }
+
+    /// The handle or edge of a selection under `p`, if any. The interior is excluded so a new
+    /// selection, or a stroke, can start inside an existing one.
+    fn frame_hit(&self, p: SkPoint) -> Option<FrameHit> {
+        if self.ocr.active || self.polygon.is_some() {
+            return None;
+        }
+        let edge = self.tol(if self.mode == Mode::Select { EDGE_TOLERANCE } else { DRAW_EDGE_TOLERANCE });
+        if let Some(b) = self.sel.active.as_ref().filter(|s| s.has_area()).map(|s| s.bounds) {
+            if let Some(h) = selection::hit_test_handle(p, b, self.tol(HANDLE_SIZE / 2.0 + 3.0)) {
+                return Some(FrameHit::Handle(h));
+            }
+            if selection::is_on_edge(b, p, edge) {
+                return Some(FrameHit::Edge);
+            }
+        }
+        self.sel.hit_committed(p, edge).map(FrameHit::Committed)
+    }
+
+    fn grab_frame(&mut self, hit: FrameHit, p: SkPoint, m: Modifiers) {
+        if let FrameHit::Committed(i) = hit {
+            // Grabbing a committed selection's edge makes it the active one.
+            self.sel.activate(i);
+        }
+        let b = self.sel.active.as_ref().map(|s| s.bounds).unwrap_or_default();
+        self.begin_gesture(p, m);
+        self.drag = match hit {
+            FrameHit::Handle(h) => Drag::Resize(h, b),
+            FrameHit::Edge | FrameHit::Committed(_) => Drag::Move(b),
+        };
     }
 
     fn begin_gesture(&mut self, p: SkPoint, m: Modifiers) {
@@ -571,7 +607,7 @@ impl Overlay {
             cx.notify();
             return;
         }
-        if self.mode != Mode::Select {
+        if self.mode != Mode::Select && !self.drag.is_frame() {
             self.cursor = Some(p);
             if self.editor.is_drawing() {
                 self.pending.push(p);

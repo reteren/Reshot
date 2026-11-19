@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "ドラッグ前に押したまま：正方形 / 円に固定",
   "Pressed mid-drag: keep the ratio it has now": "ドラッグ中に押す：現在の縦横比を維持",
   "Primary monitor; press again for every monitor": "メインモニター。もう一度押すとすべてのモニター",
-  "On a handle: resize · inside the frame: move": "ハンドル上：サイズ変更 · 枠内：移動",
+  "On a handle: resize · on the frame line: move, in any tool": "ハンドル上：サイズ変更 · 枠線上：移動（どのツールでも）",
   "Polygon: place a point; click the first point to close": "多角形：点を置く。最初の点をクリックすると閉じる",
   "Polygon: close the outline by the shortest line": "多角形：最短の線で輪郭を閉じる",
   "Polygon: abandon the outline": "多角形：輪郭を破棄",

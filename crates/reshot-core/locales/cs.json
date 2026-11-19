@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Podržet před tažením: zamknout na čtverec / kruh",
   "Pressed mid-drag: keep the ratio it has now": "Stisknout během tažení: zachovat současný poměr stran",
   "Primary monitor; press again for every monitor": "Hlavní monitor; znovu pro všechny monitory",
-  "On a handle: resize · inside the frame: move": "Na úchytu: změnit velikost · uvnitř rámečku: přesunout",
+  "On a handle: resize · on the frame line: move, in any tool": "Na úchytu: změnit velikost · na čáře rámečku: přesunout, v libovolném nástroji",
   "Polygon: place a point; click the first point to close": "Mnohoúhelník: přidat bod; klikněte na první bod pro uzavření",
   "Polygon: close the outline by the shortest line": "Mnohoúhelník: uzavřít obrys nejkratší čarou",
   "Polygon: abandon the outline": "Mnohoúhelník: zahodit obrys",

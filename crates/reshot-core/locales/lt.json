@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Laikomas prieš vilkimą: fiksuoti kvadratą / apskritimą",
   "Pressed mid-drag: keep the ratio it has now": "Paspaustas vilkimo metu: išlaikyti dabartines proporcijas",
   "Primary monitor; press again for every monitor": "Pagrindinis monitorius; dar kartą — visi monitoriai",
-  "On a handle: resize · inside the frame: move": "Ant rankenėlės: keisti dydį · rėmelio viduje: perkelti",
+  "On a handle: resize · on the frame line: move, in any tool": "Ant rankenėlės: keisti dydį · ant rėmelio linijos: perkelti, su bet kuriuo įrankiu",
   "Polygon: place a point; click the first point to close": "Daugiakampis: padėti tašką; spustelėkite pirmą tašką, kad uždarytumėte",
   "Polygon: close the outline by the shortest line": "Daugiakampis: uždaryti kontūrą trumpiausia linija",
   "Polygon: abandon the outline": "Daugiakampis: atsisakyti kontūro",

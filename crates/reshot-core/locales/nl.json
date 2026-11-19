@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Vasthouden vóór het slepen: vastzetten op vierkant / cirkel",
   "Pressed mid-drag: keep the ratio it has now": "Tijdens het slepen indrukken: huidige verhouding behouden",
   "Primary monitor; press again for every monitor": "Hoofdmonitor; nogmaals voor alle monitoren",
-  "On a handle: resize · inside the frame: move": "Op een greep: formaat wijzigen · binnen het kader: verplaatsen",
+  "On a handle: resize · on the frame line: move, in any tool": "Op een greep: formaat wijzigen · op de kaderlijn: verplaatsen, met elk gereedschap",
   "Polygon: place a point; click the first point to close": "Veelhoek: punt plaatsen; klik op het eerste punt om te sluiten",
   "Polygon: close the outline by the shortest line": "Veelhoek: omtrek sluiten via de kortste lijn",
   "Polygon: abandon the outline": "Veelhoek: omtrek verwerpen",

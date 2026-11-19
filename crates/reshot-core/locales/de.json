@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Vor dem Ziehen halten: auf Quadrat / Kreis festlegen",
   "Pressed mid-drag: keep the ratio it has now": "Während des Ziehens drücken: aktuelles Seitenverhältnis halten",
   "Primary monitor; press again for every monitor": "Hauptmonitor; erneut drücken für alle Monitore",
-  "On a handle: resize · inside the frame: move": "Auf einem Anfasser: Größe ändern · im Rahmen: verschieben",
+  "On a handle: resize · on the frame line: move, in any tool": "Auf einem Anfasser: Größe ändern · auf der Rahmenlinie: verschieben, mit jedem Werkzeug",
   "Polygon: place a point; click the first point to close": "Polygon: Punkt setzen; ersten Punkt anklicken zum Schließen",
   "Polygon: close the outline by the shortest line": "Polygon: Umriss über die kürzeste Linie schließen",
   "Polygon: abandon the outline": "Polygon: Umriss verwerfen",

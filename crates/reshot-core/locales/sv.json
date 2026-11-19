@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Hålls före dragning: lås till kvadrat / cirkel",
   "Pressed mid-drag: keep the ratio it has now": "Trycks under dragning: behåll nuvarande proportioner",
   "Primary monitor; press again for every monitor": "Primär skärm; tryck igen för alla skärmar",
-  "On a handle: resize · inside the frame: move": "På ett handtag: ändra storlek · inuti ramen: flytta",
+  "On a handle: resize · on the frame line: move, in any tool": "På ett handtag: ändra storlek · på ramlinjen: flytta, med alla verktyg",
   "Polygon: place a point; click the first point to close": "Polygon: placera en punkt; klicka på första punkten för att stänga",
   "Polygon: close the outline by the shortest line": "Polygon: stäng konturen med den kortaste linjen",
   "Polygon: abandon the outline": "Polygon: överge konturen",

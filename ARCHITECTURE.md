@@ -263,7 +263,9 @@ One input router per session, highest priority first:
 1. Open panels and toolbar flyouts. A right-click on the toolbar never reaches the
    eyedropper.
 2. Context modifiers for the tool (`Shift`, `Ctrl`).
-3. The active tool.
+3. A selection's handles and frame line, in every mode (`Overlay::frame_hit`), so the area
+   can be resized or moved without leaving a drawing tool.
+4. The active tool.
 
 Session states are a small state machine:
 

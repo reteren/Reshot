@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Зажать до начала: зафиксировать квадрат / круг",
   "Pressed mid-drag: keep the ratio it has now": "Нажать во время протягивания: сохранить текущие пропорции",
   "Primary monitor; press again for every monitor": "Основной монитор; ещё раз — все мониторы",
-  "On a handle: resize · inside the frame: move": "На маркере: изменить размер · внутри рамки: переместить",
+  "On a handle: resize · on the frame line: move, in any tool": "На маркере: изменить размер · на линии рамки: переместить, в любом инструменте",
   "Polygon: place a point; click the first point to close": "Многоугольник: поставить точку; щёлкните первую точку, чтобы замкнуть",
   "Polygon: close the outline by the shortest line": "Многоугольник: замкнуть контур кратчайшей линией",
   "Polygon: abandon the outline": "Многоугольник: отменить контур",

@@ -8,13 +8,13 @@ use gpui::{
     Styled, Window, canvas, div, img, point, px, rgb, rgba, size,
 };
 use reshot_core::editor::DrawTool;
-use reshot_core::selection::{self, Handle};
+use reshot_core::selection::Handle;
 use reshot_core::skia::Rect;
 
 use super::chrome::{self, ChromeScene};
 use super::panel::{PANEL_WIDTH, clamp_to};
 use super::toolbar::{TOOLBAR_H, TOOLBAR_W};
-use super::{Drag, EDGE_TOLERANCE, HANDLE_SIZE, Mode, Overlay};
+use super::{Drag, FrameHit, HANDLE_SIZE, Mode, Overlay};
 use crate::theme;
 
 impl Overlay {
@@ -25,15 +25,6 @@ impl Overlay {
 
     fn cursor_style(&self) -> CursorStyle {
         if self.editor.is_dragging_text() { return CursorStyle::ClosedHand; }
-        if matches!(self.mode, Mode::Select | Mode::Draw(DrawTool::Text))
-            && self.cursor.or(self.hover).is_some_and(|point| self.editor.hit_text(point).is_some())
-        { return CursorStyle::OpenHand; }
-        if self.ocr.active || self.mode == Mode::Draw(DrawTool::Text) {
-            return CursorStyle::IBeam;
-        }
-        if self.mode != Mode::Select {
-            return CursorStyle::Crosshair;
-        }
         let handle_cursor = |h: Handle| match h {
             Handle::TopLeft | Handle::BottomRight => CursorStyle::ResizeUpLeftDownRight,
             Handle::TopRight | Handle::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
@@ -45,17 +36,19 @@ impl Overlay {
             Drag::Move(_) => return CursorStyle::OpenHand,
             _ => {}
         }
-        let Some(p) = self.hover else { return CursorStyle::Crosshair };
-        if let Some(b) = self.sel.active.as_ref().filter(|s| s.has_area()).map(|s| s.bounds) {
-            if let Some(h) = selection::hit_test_handle(p, b, self.tol(HANDLE_SIZE / 2.0 + 3.0)) {
-                return handle_cursor(h);
-            }
-            if selection::is_on_edge(b, p, self.tol(EDGE_TOLERANCE)) {
-                return CursorStyle::OpenHand;
-            }
+        if matches!(self.mode, Mode::Select | Mode::Draw(DrawTool::Text))
+            && self.cursor.or(self.hover).is_some_and(|point| self.editor.hit_text(point).is_some())
+        { return CursorStyle::OpenHand; }
+        // The frame can be grabbed in every mode; drawing tools track the pointer in `cursor`.
+        let pointer = if self.mode == Mode::Select { self.hover } else { self.cursor };
+        if !self.editor.is_drawing() && let Some(hit) = pointer.and_then(|p| self.frame_hit(p)) {
+            return match hit {
+                FrameHit::Handle(h) => handle_cursor(h),
+                FrameHit::Edge | FrameHit::Committed(_) => CursorStyle::OpenHand,
+            };
         }
-        if self.sel.hit_committed(p, self.tol(EDGE_TOLERANCE)).is_some() {
-            return CursorStyle::OpenHand;
+        if self.ocr.active || self.mode == Mode::Draw(DrawTool::Text) {
+            return CursorStyle::IBeam;
         }
         CursorStyle::Crosshair
     }
@@ -96,6 +89,10 @@ impl Overlay {
             return None;
         }
         let c = self.cursor?;
+        // Over the frame a click moves or resizes the selection instead of painting.
+        if !self.editor.is_drawing() && self.frame_hit(c).is_some() {
+            return None;
+        }
         let r = (self.editor.settings(tool).thickness / 2.0).max(2.0) / self.scale;
         let (x, y) = (c.x / self.scale, c.y / self.scale);
         // Double-stroked ring, for contrast over anything.

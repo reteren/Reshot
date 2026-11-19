@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Затиснути до початку: зафіксувати квадрат / коло",
   "Pressed mid-drag: keep the ratio it has now": "Натиснути під час протягування: зберегти поточні пропорції",
   "Primary monitor; press again for every monitor": "Основний монітор; ще раз — усі монітори",
-  "On a handle: resize · inside the frame: move": "На маркері: змінити розмір · усередині рамки: перемістити",
+  "On a handle: resize · on the frame line: move, in any tool": "На маркері: змінити розмір · на лінії рамки: перемістити, у будь-якому інструменті",
   "Polygon: place a point; click the first point to close": "Багатокутник: поставити точку; клацніть першу точку, щоб замкнути",
   "Polygon: close the outline by the shortest line": "Багатокутник: замкнути контур найкоротшою лінією",
   "Polygon: abandon the outline": "Багатокутник: скасувати контур",

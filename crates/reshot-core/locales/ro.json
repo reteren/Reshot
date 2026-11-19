@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Ținută înainte de tragere: blochează la pătrat / cerc",
   "Pressed mid-drag: keep the ratio it has now": "Apăsată în timpul tragerii: păstrează proporția curentă",
   "Primary monitor; press again for every monitor": "Monitorul principal; din nou pentru toate monitoarele",
-  "On a handle: resize · inside the frame: move": "Pe un mâner: redimensionare · în interiorul cadrului: mutare",
+  "On a handle: resize · on the frame line: move, in any tool": "Pe un mâner: redimensionare · pe linia cadrului: mutare, cu orice instrument",
   "Polygon: place a point; click the first point to close": "Poligon: plasează un punct; clic pe primul punct pentru închidere",
   "Polygon: close the outline by the shortest line": "Poligon: închide conturul pe cea mai scurtă linie",
   "Polygon: abandon the outline": "Poligon: renunță la contur",

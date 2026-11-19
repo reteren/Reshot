@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Tenuto prima di trascinare: blocca su quadrato / cerchio",
   "Pressed mid-drag: keep the ratio it has now": "Premuto durante il trascinamento: mantiene le proporzioni attuali",
   "Primary monitor; press again for every monitor": "Monitor principale; premi ancora per tutti i monitor",
-  "On a handle: resize · inside the frame: move": "Su una maniglia: ridimensiona · dentro la cornice: sposta",
+  "On a handle: resize · on the frame line: move, in any tool": "Su una maniglia: ridimensiona · sulla linea della cornice: sposta, con qualsiasi strumento",
   "Polygon: place a point; click the first point to close": "Poligono: aggiungi un punto; fai clic sul primo punto per chiudere",
   "Polygon: close the outline by the shortest line": "Poligono: chiudi il contorno con la linea più breve",
   "Polygon: abandon the outline": "Poligono: abbandona il contorno",

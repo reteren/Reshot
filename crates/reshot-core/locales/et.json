@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Enne lohistamist all hoitud: lukusta ruuduks / ringiks",
   "Pressed mid-drag: keep the ratio it has now": "Lohistamise ajal vajutatud: säilita praegune kuvasuhe",
   "Primary monitor; press again for every monitor": "Põhimonitor; uuesti kõigi monitoride jaoks",
-  "On a handle: resize · inside the frame: move": "Pidemel: muuda suurust · raami sees: teisalda",
+  "On a handle: resize · on the frame line: move, in any tool": "Pidemel: muuda suurust · raami joonel: teisalda, mis tahes tööriistaga",
   "Polygon: place a point; click the first point to close": "Hulknurk: lisa punkt; sulgemiseks klõpsake esimest punkti",
   "Polygon: close the outline by the shortest line": "Hulknurk: sulge kontuur lühima joonega",
   "Polygon: abandon the outline": "Hulknurk: loobu kontuurist",

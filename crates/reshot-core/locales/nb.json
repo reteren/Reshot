@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Holdt før dra: lås til kvadrat / sirkel",
   "Pressed mid-drag: keep the ratio it has now": "Trykt under dra: behold nåværende forhold",
   "Primary monitor; press again for every monitor": "Hovedskjerm; trykk igjen for alle skjermer",
-  "On a handle: resize · inside the frame: move": "På et håndtak: endre størrelse · inne i rammen: flytt",
+  "On a handle: resize · on the frame line: move, in any tool": "På et håndtak: endre størrelse · på rammelinjen: flytt, med alle verktøy",
   "Polygon: place a point; click the first point to close": "Mangekant: plasser et punkt; klikk det første punktet for å lukke",
   "Polygon: close the outline by the shortest line": "Mangekant: lukk omrisset med den korteste linjen",
   "Polygon: abandon the outline": "Mangekant: forkast omrisset",

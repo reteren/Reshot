@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Задържан преди плъзгане: фиксира квадрат / кръг",
   "Pressed mid-drag: keep the ratio it has now": "Натиснат по време на плъзгане: запазва текущите пропорции",
   "Primary monitor; press again for every monitor": "Основен монитор; натиснете отново за всички монитори",
-  "On a handle: resize · inside the frame: move": "Върху манипулатор: преоразмеряване · вътре в рамката: преместване",
+  "On a handle: resize · on the frame line: move, in any tool": "Върху манипулатор: преоразмеряване · върху линията на рамката: преместване, с всеки инструмент",
   "Polygon: place a point; click the first point to close": "Многоъгълник: поставя точка; щракнете първата точка, за да затворите",
   "Polygon: close the outline by the shortest line": "Многоъгълник: затваря контура по най-късата линия",
   "Polygon: abandon the outline": "Многоъгълник: изоставя контура",

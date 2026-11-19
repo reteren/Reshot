@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Húzás előtt nyomva tartva: négyzetre / körre zárolás",
   "Pressed mid-drag: keep the ratio it has now": "Húzás közben lenyomva: a jelenlegi arány megtartása",
   "Primary monitor; press again for every monitor": "Elsődleges monitor; újra lenyomva minden monitor",
-  "On a handle: resize · inside the frame: move": "Fogópontnál: átméretezés · a kereten belül: mozgatás",
+  "On a handle: resize · on the frame line: move, in any tool": "Fogópontnál: átméretezés · a keret vonalán: mozgatás, bármelyik eszközzel",
   "Polygon: place a point; click the first point to close": "Sokszög: pont lerakása; az első pontra kattintva lezárás",
   "Polygon: close the outline by the shortest line": "Sokszög: körvonal lezárása a legrövidebb vonallal",
   "Polygon: abandon the outline": "Sokszög: körvonal elvetése",

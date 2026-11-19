@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Turēts pirms vilkšanas: fiksēt kvadrātu / apli",
   "Pressed mid-drag: keep the ratio it has now": "Nospiests vilkšanas laikā: saglabāt pašreizējās proporcijas",
   "Primary monitor; press again for every monitor": "Primārais monitors; vēlreiz — visi monitori",
-  "On a handle: resize · inside the frame: move": "Uz roktura: mainīt izmēru · rāmja iekšpusē: pārvietot",
+  "On a handle: resize · on the frame line: move, in any tool": "Uz roktura: mainīt izmēru · uz rāmja līnijas: pārvietot, ar jebkuru rīku",
   "Polygon: place a point; click the first point to close": "Daudzstūris: novietot punktu; noklikšķiniet uz pirmā punkta, lai aizvērtu",
   "Polygon: close the outline by the shortest line": "Daudzstūris: aizvērt kontūru pa īsāko līniju",
   "Polygon: abandon the outline": "Daudzstūris: atmest kontūru",

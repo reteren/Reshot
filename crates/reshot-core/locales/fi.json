@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Pidetään ennen vetoa: lukitse neliöksi / ympyräksi",
   "Pressed mid-drag: keep the ratio it has now": "Painetaan vedon aikana: säilytä nykyinen kuvasuhde",
   "Primary monitor; press again for every monitor": "Ensisijainen näyttö; paina uudelleen kaikille näytöille",
-  "On a handle: resize · inside the frame: move": "Kahvassa: muuta kokoa · kehyksen sisällä: siirrä",
+  "On a handle: resize · on the frame line: move, in any tool": "Kahvassa: muuta kokoa · kehyksen viivalla: siirrä, millä tahansa työkalulla",
   "Polygon: place a point; click the first point to close": "Monikulmio: lisää piste; sulje napsauttamalla ensimmäistä pistettä",
   "Polygon: close the outline by the shortest line": "Monikulmio: sulje ääriviiva lyhintä viivaa pitkin",
   "Polygon: abandon the outline": "Monikulmio: hylkää ääriviiva",

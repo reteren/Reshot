@@ -58,7 +58,9 @@ Session rules:
 - Everything inside the box but outside the shape itself is **transparent**. The clipboard
   receives a PNG with alpha.
 - The frame has 8 handles (4 corners, 4 edge midpoints) for **resizing**. Grabbing the
-  frame itself **moves** the area.
+  frame line itself **moves** the area without changing its size. Both work with any tool,
+  not only Selection: with a drawing tool the grab band is narrower (4 instead of 8 DIP
+  either side of the line), so a stroke started just inside the edge still draws.
 - `Shift` while dragging:
   - held **before** the drag starts, it locks a 1:1 ratio (square or perfect circle);
   - pressed **during** the drag, it locks the current aspect ratio and keeps it.

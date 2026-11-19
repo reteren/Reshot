@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Holdt før træk: lås til kvadrat / cirkel",
   "Pressed mid-drag: keep the ratio it has now": "Trykket under træk: bevar det nuværende forhold",
   "Primary monitor; press again for every monitor": "Primær skærm; tryk igen for alle skærme",
-  "On a handle: resize · inside the frame: move": "På et håndtag: tilpas størrelse · inde i rammen: flyt",
+  "On a handle: resize · on the frame line: move, in any tool": "På et håndtag: tilpas størrelse · på rammens linje: flyt, med alle værktøjer",
   "Polygon: place a point; click the first point to close": "Polygon: placér et punkt; klik på det første punkt for at lukke",
   "Polygon: close the outline by the shortest line": "Polygon: luk omridset med den korteste linje",
   "Polygon: abandon the outline": "Polygon: opgiv omridset",

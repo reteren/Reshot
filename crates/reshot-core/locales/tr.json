@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "Sürüklemeden önce basılı: kare / daireye kilitle",
   "Pressed mid-drag: keep the ratio it has now": "Sürükleme sırasında basıldığında: mevcut oranı koru",
   "Primary monitor; press again for every monitor": "Birincil monitör; tüm monitörler için yeniden basın",
-  "On a handle: resize · inside the frame: move": "Tutamaçta: yeniden boyutlandır · çerçevenin içinde: taşı",
+  "On a handle: resize · on the frame line: move, in any tool": "Tutamaçta: yeniden boyutlandır · çerçeve çizgisinde: taşı, her araçta",
   "Polygon: place a point; click the first point to close": "Çokgen: nokta koy; kapatmak için ilk noktaya tıklayın",
   "Polygon: close the outline by the shortest line": "Çokgen: konturu en kısa çizgiyle kapat",
   "Polygon: abandon the outline": "Çokgen: konturdan vazgeç",

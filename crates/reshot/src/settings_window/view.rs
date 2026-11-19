@@ -614,7 +614,7 @@ fn binds() -> Vec<(&'static str, Vec<Bind>)> {
             (vec!["Shift"], tr("Held before dragging: lock to a square / circle")),
             (vec!["Shift"], tr("Pressed mid-drag: keep the ratio it has now")),
             (vec!["Ctrl", "A"], tr("Primary monitor; press again for every monitor")),
-            (vec![tr("LMB")], tr("On a handle: resize · inside the frame: move")),
+            (vec![tr("LMB")], tr("On a handle: resize · on the frame line: move, in any tool")),
             (vec![tr("LMB")], tr("Polygon: place a point; click the first point to close")),
             (vec![tr("RMB")], tr("Polygon: close the outline by the shortest line")),
             (vec!["Esc"], tr("Polygon: abandon the outline")),

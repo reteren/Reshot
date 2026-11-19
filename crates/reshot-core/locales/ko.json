@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "드래그 전에 누르고 있기: 정사각형 / 원으로 고정",
   "Pressed mid-drag: keep the ratio it has now": "드래그 중에 누르기: 현재 비율 유지",
   "Primary monitor; press again for every monitor": "기본 모니터, 다시 누르면 모든 모니터",
-  "On a handle: resize · inside the frame: move": "핸들 위: 크기 조정 · 프레임 안: 이동",
+  "On a handle: resize · on the frame line: move, in any tool": "핸들 위: 크기 조정 · 프레임 선 위: 이동, 모든 도구에서",
   "Polygon: place a point; click the first point to close": "다각형: 점 찍기, 첫 번째 점을 클릭하면 닫힘",
   "Polygon: close the outline by the shortest line": "다각형: 가장 짧은 선으로 윤곽 닫기",
   "Polygon: abandon the outline": "다각형: 윤곽 취소",

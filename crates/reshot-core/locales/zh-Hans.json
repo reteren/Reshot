@@ -182,7 +182,7 @@
   "Held before dragging: lock to a square / circle": "拖动前按住：锁定为正方形 / 圆形",
   "Pressed mid-drag: keep the ratio it has now": "拖动中按下：保持当前比例",
   "Primary monitor; press again for every monitor": "主显示器；再按一次选择所有显示器",
-  "On a handle: resize · inside the frame: move": "在控点上：调整大小 · 在框内：移动",
+  "On a handle: resize · on the frame line: move, in any tool": "在控点上：调整大小 · 在边框线上：移动，任何工具下均可",
   "Polygon: place a point; click the first point to close": "多边形：放置一个点；单击第一个点闭合",
   "Polygon: close the outline by the shortest line": "多边形：以最短直线闭合轮廓",
   "Polygon: abandon the outline": "多边形：放弃轮廓",
