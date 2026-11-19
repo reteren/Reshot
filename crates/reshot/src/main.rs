@@ -5,6 +5,7 @@
 mod app;
 mod assets;
 mod export;
+mod lens;
 mod overlay;
 mod radial;
 mod recording;

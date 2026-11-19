@@ -237,6 +237,7 @@ picker.
 | Copy | Copy | The result, cropped to the selection with transparency and all edits, goes to the clipboard as PNG |
 | Save | Save | Saves to the folder from the settings. Screenshots to `Pictures\reshot`, video to `Videos\reshot` by default |
 | Save As | Save As | A dialog for the folder and name |
+| Lens | Search with Google Lens | The result, as for Copy, opens in Google Lens in the default browser. The browser itself uploads it, so the results open in the user's own session; the image is scaled down to 2560 px on its longest side first. Reshot sends nothing to Google on its own |
 
 The file name follows a template, `Reshot_YYYY-MM-DD_HH-mm-ss.png` by default.
 
@@ -296,6 +297,8 @@ edge of the screen and never covers the taskbar.
 | `1` to `0` | session | Switch tools, following the toolbar |
 | `Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y` | session | Undo and redo |
 | `Enter`, `Ctrl+C` | session | Copy and close |
+| `Ctrl+G` | session | Search with Google Lens and close |
+| Left button | on a selection's frame line, any tool | Move the area; on a handle, resize it |
 | `Esc` | session | Back out one layer: armed eyedropper, settings panel, unfinished polygon, then the session |
 
 ## 15. Settings
@@ -360,7 +363,6 @@ The interface is English only, with a fixed dark theme.
 - Capturing the cursor
 - A history or gallery inside the program
 - Cloud upload, imgur
-- Localisation, the UI is English only
 - GIF and WebM
 
 ## 18. Known deviations from this specification

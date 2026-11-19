@@ -812,6 +812,7 @@ impl Overlay {
             "a" if ctrl => self.apply_ctrl_a(cx),
             "c" if ctrl && self.has_selection() => self.export(ExportKind::Copy, window, cx),
             "s" if ctrl && self.has_selection() => self.export(ExportKind::Save, window, cx),
+            "g" if ctrl && self.has_selection() => self.export(ExportKind::Lens, window, cx),
             "z" if ctrl && k.modifiers.shift => self.redo(cx),
             "z" if ctrl => self.undo(cx),
             "y" if ctrl => self.redo(cx),
@@ -1014,6 +1015,36 @@ impl Overlay {
                 })
                 .detach();
             }
+            ExportKind::Lens => {
+                // Hidden first: the overlay is topmost over every monitor and would cover the
+                // browser. It comes back with a reason if the browser cannot be opened.
+                self.exporting = true;
+                let hwnd = winutil::hwnd(window).map(|h| h.0 as isize);
+                if let Some(raw) = hwnd {
+                    winutil::after_update(cx, move || win::show(win::hwnd(raw), false));
+                }
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = cx
+                        .background_spawn(async move {
+                            let bitmap = export::fit_within(&raster.to_bitmap(), crate::lens::MAX_SIDE);
+                            let png = export::encode(&bitmap, ImageFormat::Png, 100)
+                                .ok_or_else(|| anyhow::anyhow!("the image could not be encoded"))?;
+                            crate::lens::search(&png)
+                        })
+                        .await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.exporting = false;
+                        let Err(e) = result else { return this.close(window, cx) };
+                        log::error!("Export: Google Lens failed: {e:#}");
+                        this.notice = Some(trf("Google Lens could not be opened: {error}", &[("error", &e.to_string())]));
+                        if let Some(raw) = hwnd {
+                            winutil::after_update(cx, move || win::show(win::hwnd(raw), true));
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             ExportKind::SaveAs => {
                 let settings = self.settings.clone();
                 let parent = winutil::hwnd(window).map(|h| h.0 as isize);
@@ -1177,6 +1208,8 @@ pub enum ExportKind {
     Copy,
     Save,
     SaveAs,
+    /// Search the result with Google Lens in the browser.
+    Lens,
 }
 
 fn digit_slot(key: &str) -> Option<u8> {

@@ -133,6 +133,34 @@ pub fn encode(bitmap: &Bitmap, format: ImageFormat, quality: i32) -> Option<Vec<
     ok.then_some(data)
 }
 
+/// The bitmap scaled down, keeping its aspect ratio, so neither side exceeds `max_side`; a
+/// bitmap that already fits comes back as a copy at its own size. For uploads, where a whole
+/// 4K frame only costs time and the receiving service shrinks it anyway.
+pub fn fit_within(bitmap: &Bitmap, max_side: i32) -> Bitmap {
+    let (w, h) = (bitmap.width().max(1), bitmap.height().max(1));
+    let longest = w.max(h);
+    if longest <= max_side.max(1) {
+        let mut copy = document::new_bitmap(w, h);
+        document::with_canvas(&mut copy, |c| {
+            c.draw_image(bitmap.as_image(), (0, 0), None);
+        });
+        return copy;
+    }
+    let k = max_side.max(1) as f32 / longest as f32;
+    let (sw, sh) = (((w as f32 * k).round() as i32).max(1), ((h as f32 * k).round() as i32).max(1));
+    let mut out = document::new_bitmap(sw, sh);
+    document::with_canvas(&mut out, |c| {
+        c.draw_image_rect_with_sampling_options(
+            bitmap.as_image(),
+            None,
+            skia_safe::Rect::from_wh(sw as f32, sh as f32),
+            skia_safe::SamplingOptions::new(skia_safe::FilterMode::Linear, skia_safe::MipmapMode::Linear),
+            &skia_safe::Paint::default(),
+        );
+    });
+    out
+}
+
 /// Unpremultiplied tight BGRA copy, for consumers that do not understand premultiplied alpha.
 pub fn to_unpremul_bgra(bitmap: &Bitmap) -> Vec<u8> {
     let info = ImageInfo::new(
@@ -197,6 +225,21 @@ mod tests {
         assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
         let webp = encode(&b, ImageFormat::Webp, 90).unwrap();
         assert_eq!(&webp[8..12], b"WEBP");
+    }
+
+    #[test]
+    fn fit_within_scales_the_longest_side_and_keeps_small_images() {
+        let wide = document::new_bitmap(4000, 1000);
+        wide.erase_color(Color::GREEN);
+        let out = fit_within(&wide, 2000);
+        assert_eq!((out.width(), out.height()), (2000, 500));
+        let i = 250 * out.row_bytes() + 1000 * 4;
+        assert_eq!(document::pixels(&out)[i + 3], 255, "the content survives the scale");
+
+        let tall = document::new_bitmap(300, 900);
+        assert_eq!(fit_within(&tall, 300).dimensions(), (100, 300).into());
+        let small = document::new_bitmap(120, 80);
+        assert_eq!(fit_within(&small, 2000).dimensions(), (120, 80).into());
     }
 
     #[test]

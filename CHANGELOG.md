@@ -3,6 +3,22 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Search with Google Lens: a toolbar button next to Save as, or `Ctrl+G`, opens the selection
+  in Google Lens in the default browser. The browser uploads the image itself, so the results
+  open in your own Google session and Reshot sends nothing on its own. Captures larger than
+  2560 px are scaled down first.
+
+### Changed
+
+- The selection can be moved by its frame line, and resized by its handles, with any tool,
+  not only Selection. With a drawing tool the band along the line is half as wide, so strokes
+  started just inside the edge still draw. Settings ▸ Info now says "on the frame line"
+  rather than "inside the frame", which was never how it worked.
+
 ## [1.4.2] - Unreleased (test build)
 
 ### Changed

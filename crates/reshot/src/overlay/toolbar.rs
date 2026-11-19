@@ -23,7 +23,7 @@ const SLOT: f32 = BTN_W + 2.0;
 const PAD: f32 = 4.0;
 /// The engraved divider between groups: 4+1+4 then 0+1+4 pixels.
 const DIVIDER: f32 = 14.0;
-pub const TOOLBAR_W: f32 = PAD * 2.0 + SLOT * 14.0 + DIVIDER * 2.0;
+pub const TOOLBAR_W: f32 = PAD * 2.0 + SLOT * 15.0 + DIVIDER * 2.0;
 pub const TOOLBAR_H: f32 = BTN_H + PAD * 2.0;
 const FLYOUT_PAD: f32 = 3.0;
 const HOVER_OPEN: Duration = Duration::from_millis(500);
@@ -45,11 +45,12 @@ pub enum Tab {
     Copy,
     Save,
     SaveAs,
+    Lens,
     Close,
 }
 
 impl Tab {
-    const ALL: [Tab; 14] = [
+    const ALL: [Tab; 15] = [
         Tab::Select,
         Tab::Brush,
         Tab::Shapes,
@@ -63,6 +64,7 @@ impl Tab {
         Tab::Copy,
         Tab::Save,
         Tab::SaveAs,
+        Tab::Lens,
         Tab::Close,
     ];
 
@@ -71,7 +73,7 @@ impl Tab {
         let i = Tab::ALL.iter().position(|t| *t == self).unwrap_or(0);
         let dividers = match i {
             0..=9 => 0.0,
-            10..=12 => DIVIDER,
+            10..=13 => DIVIDER,
             _ => DIVIDER * 2.0,
         };
         PAD + i as f32 * SLOT + dividers + 1.0
@@ -103,6 +105,7 @@ impl Tab {
             Tab::Copy => ("icons/copy.svg", 19., 19.),
             Tab::Save => ("icons/save.svg", 19., 19.),
             Tab::SaveAs => ("icons/save-as.svg", 21., 19.),
+            Tab::Lens => ("icons/lens.svg", 19., 19.),
             Tab::Close => ("icons/close.svg", 20., 20.),
         }
     }
@@ -122,6 +125,7 @@ impl Tab {
             Tab::Copy => tr("Copy to clipboard"),
             Tab::Save => tr("Save"),
             Tab::SaveAs => tr("Save as…"),
+            Tab::Lens => tr("Search with Google Lens (Ctrl+G)"),
             Tab::Close => tr("Close (Esc)"),
         }
     }
@@ -213,6 +217,7 @@ impl Overlay {
             Tab::Copy => self.export(super::ExportKind::Copy, window, cx),
             Tab::Save => self.export(super::ExportKind::Save, window, cx),
             Tab::SaveAs => self.export(super::ExportKind::SaveAs, window, cx),
+            Tab::Lens => self.export(super::ExportKind::Lens, window, cx),
             Tab::Close => self.close(window, cx),
         }
     }
@@ -308,7 +313,7 @@ impl Overlay {
     pub(super) fn render_toolbar(&self, x: f32, y: f32, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().flex().items_center();
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            if i == 10 || i == 13 {
+            if i == 10 || i == 14 {
                 row = row.child(divider());
             }
             let (path, w, h) = tab.icon();
@@ -589,7 +594,8 @@ mod tests {
 
     #[test]
     fn toolbar_matches_the_xaml_metrics() {
-        assert_eq!(TOOLBAR_W, 484.0);
+        // 484 in the XAML build; the Google Lens tab added one slot.
+        assert_eq!(TOOLBAR_W, 516.0);
         assert_eq!(TOOLBAR_H, 36.0);
         assert_eq!(Tab::Select.x(), 5.0);
         assert_eq!(Tab::Copy.x(), PAD + 10.0 * SLOT + DIVIDER + 1.0);

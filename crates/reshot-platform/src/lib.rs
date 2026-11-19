@@ -2,6 +2,7 @@
 //! (global hotkeys, tray icon), single instance, autostart, clipboard and window helpers.
 
 pub mod autostart;
+pub mod browser;
 pub mod clipboard;
 pub mod security;
 pub mod shell;

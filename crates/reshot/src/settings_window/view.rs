@@ -677,6 +677,7 @@ fn binds() -> Vec<(&'static str, Vec<Bind>)> {
         vec![
             (vec!["Enter"], tr("Copy to the clipboard and close")),
             (vec!["Ctrl", "C"], tr("Copy to the clipboard and close")),
+            (vec!["Ctrl", "G"], tr("Search the selection with Google Lens in the browser")),
             (vec!["✕"], tr("Toolbar close button: cancel the session (same as Esc when nothing else is open)")),
             (vec!["Esc"], tr("Backs out one layer at a time: armed eyedropper, then the settings panel, then an unfinished polygon, then the session itself")),
         ],

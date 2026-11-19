@@ -12,9 +12,11 @@ the whole interface is styled like half-life 2 / source vgui
 
 what it can do:
 
-selection: rectangle, ellipse, triangle, lasso, polygon, several at once with ctrl, a selection inside another one cuts a hole in it
+selection: rectangle, ellipse, triangle, lasso, polygon, several at once with ctrl, a selection inside another one cuts a hole in it. drag the frame line to move it, with any tool
 
 drawing: brush, shapes, lines and arrows, text in any installed font, blur and pixelation, three erasers, eyedropper and a full colour picker, 32 steps of undo. hold s, f or r and turn the wheel to change size, opacity or hardness on the spot. drag text to move it; double-click it with the text tool to edit it
+
+search: send the selection straight to google lens in your browser with ctrl+g or the toolbar button. the browser uploads it, so the results open in your own google session
 
 text: recognised words can be selected right over the frozen screen and copied. it works offline through the windows engine in any language windows has an ocr pack for. auto mode reads the interface language and english first and shows them right away, then checks the other installed languages
 
