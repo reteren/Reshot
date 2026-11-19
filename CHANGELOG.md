@@ -7,7 +7,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Search with Google Lens: a toolbar button next to Save as, or `Ctrl+G`, opens the selection
+- Search with Google Lens: a toolbar button right of Record audio, or `Ctrl+G`, opens the selection
   in Google Lens in the default browser. The browser uploads the image itself, so the results
   open in your own Google session and Reshot sends nothing on its own. Captures larger than
   2560 px are scaled down first.

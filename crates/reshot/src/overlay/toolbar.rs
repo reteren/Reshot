@@ -42,10 +42,10 @@ pub enum Tab {
     Text,
     Record,
     Audio,
+    Lens,
     Copy,
     Save,
     SaveAs,
-    Lens,
     Close,
 }
 
@@ -61,10 +61,10 @@ impl Tab {
         Tab::Text,
         Tab::Record,
         Tab::Audio,
+        Tab::Lens,
         Tab::Copy,
         Tab::Save,
         Tab::SaveAs,
-        Tab::Lens,
         Tab::Close,
     ];
 
@@ -72,8 +72,8 @@ impl Tab {
     fn x(self) -> f32 {
         let i = Tab::ALL.iter().position(|t| *t == self).unwrap_or(0);
         let dividers = match i {
-            0..=9 => 0.0,
-            10..=13 => DIVIDER,
+            0..=10 => 0.0,
+            11..=13 => DIVIDER,
             _ => DIVIDER * 2.0,
         };
         PAD + i as f32 * SLOT + dividers + 1.0
@@ -313,7 +313,7 @@ impl Overlay {
     pub(super) fn render_toolbar(&self, x: f32, y: f32, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().flex().items_center();
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            if i == 10 || i == 14 {
+            if i == 11 || i == 14 {
                 row = row.child(divider());
             }
             let (path, w, h) = tab.icon();
@@ -598,6 +598,7 @@ mod tests {
         assert_eq!(TOOLBAR_W, 516.0);
         assert_eq!(TOOLBAR_H, 36.0);
         assert_eq!(Tab::Select.x(), 5.0);
-        assert_eq!(Tab::Copy.x(), PAD + 10.0 * SLOT + DIVIDER + 1.0);
+        assert_eq!(Tab::Lens.x(), PAD + 10.0 * SLOT + 1.0);
+        assert_eq!(Tab::Copy.x(), PAD + 11.0 * SLOT + DIVIDER + 1.0);
     }
 }
