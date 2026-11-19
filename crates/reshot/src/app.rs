@@ -230,6 +230,12 @@ pub fn init(
             })
             .detach();
         }
+        if has("--preview-update") {
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let _ = cx.update(crate::updater::preview);
+            })
+            .detach();
+        }
         if has("--preview-radial") {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let _ = cx.update(|cx| crate::radial::open(cx, 0));
@@ -284,6 +290,7 @@ fn on_shell_event(event: ShellEvent, cx: &mut App) {
             log::info!("SingleInstance: another launch was redirected here.");
             balloon(cx, tr("Reshot is already running"), tr("It lives in the tray."), BalloonIcon::Info);
         }
+        ShellEvent::UpdateAvailable => crate::updater::on_available(cx),
     }
 }
 
@@ -465,6 +472,7 @@ pub fn apply_settings(cx: &mut App, updated: AppSettings) {
         app.shell.unregister_hotkey(HotkeySlot::Main);
         app.register_main_hotkey(&updated.hotkey);
     }
+    crate::updater::set_enabled(updated.update.auto);
     log::info!("Settings updated from the settings window.");
 
     if old.autostart == updated.autostart && old.autostart_elevated == updated.autostart_elevated {
@@ -492,6 +500,11 @@ pub fn apply_settings(cx: &mut App, updated: AppSettings) {
         });
     })
     .detach();
+}
+
+/// A capture session or a recording is on screen: nothing else should pop up now.
+pub fn is_busy(cx: &App) -> bool {
+    cx.global::<ReshotApp>().overlay.is_some() || crate::recording::is_active(cx)
 }
 
 pub fn open_settings(cx: &mut App) {

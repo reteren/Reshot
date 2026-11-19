@@ -118,7 +118,7 @@ section!(VideoCornersSettings {
 });
 
 section!(UpdateSettings {
-    /// Automatic updates. Not implemented yet.
+    /// Check GitHub for a newer release at startup and twice a day, and offer it.
     auto: bool = true,
 });
 

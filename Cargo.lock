@@ -4519,6 +4519,7 @@ dependencies = [
  "async-channel 2.5.0",
  "log",
  "reshot-core",
+ "sha2 0.10.9",
  "windows 0.61.3",
 ]
 

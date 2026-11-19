@@ -17,5 +17,6 @@ pub mod settings;
 pub mod soft;
 pub mod text;
 pub mod tools;
+pub mod update;
 
 pub use skia_safe as skia;

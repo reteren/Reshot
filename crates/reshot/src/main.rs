@@ -11,6 +11,7 @@ mod radial;
 mod recording;
 mod settings_window;
 mod theme;
+mod updater;
 mod winutil;
 
 use reshot_core::i18n::{self, tr, trf};
@@ -58,7 +59,7 @@ fn main() {
 
     // Tray icon and hotkey before anything else: they are what the user is waiting for.
     let tooltip = if cfg!(debug_assertions) { "Reshot (dev)" } else { "Reshot" };
-    let shell = match Shell::start(1, tooltip, events_tx) {
+    let shell = match Shell::start(1, tooltip, events_tx.clone()) {
         Ok(s) => s,
         Err(e) => {
             log::error!("Startup: shell thread failed: {e:#}");
@@ -75,6 +76,8 @@ fn main() {
     i18n::apply(lang_override.as_deref().unwrap_or(&s.language));
     log::info!("Startup: interface language {}.", i18n::current().code);
     let main_vk = app::register_startup_hotkeys(&shell, &s);
+    // The update check shares the shell's channel: a newer release starts the UI like a click.
+    updater::start(s.update.auto, events_tx);
 
     // Off the main thread: schtasks queries and the WinRT access request are slow.
     let (enabled, elevated) = (s.autostart, s.autostart_elevated);
@@ -97,7 +100,7 @@ fn main() {
         })
     });
     let preview = cfg!(debug_assertions)
-        && std::env::args().any(|a| ["--preview-track-prompt", "--preview-radial", "--preview-recording-hud", "--bench-video", "--bench-audio", "--bench-cycles", "--bench-mem"].iter().any(|f| a.eq_ignore_ascii_case(f)));
+        && std::env::args().any(|a| ["--preview-track-prompt", "--preview-radial", "--preview-update", "--preview-recording-hud", "--bench-video", "--bench-audio", "--bench-cycles", "--bench-mem"].iter().any(|f| a.eq_ignore_ascii_case(f)));
     let initial_event = if !capture_now && settings_now.is_none() && !preview {
         match events_rx.recv_blocking() {
             Ok(first) => {

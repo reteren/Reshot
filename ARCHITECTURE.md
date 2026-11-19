@@ -319,6 +319,22 @@ Editing → Recording → Idle
   share the same verified, pinned executable; after it is released the next launch rehashes it.
 - There is no code signing (open source, no budget), so SmartScreen will complain at first.
   The README explains it.
-- **Automatic updates are not implemented.** Velopack was planned and the `update.auto`
-  setting exists in the UI, but nothing is wired to it yet.
+- **Automatic updates** (`crates/reshot/src/updater.rs`, `update.auto`, on by default). A
+  thread asks `api.github.com/repos/reteren/Reshot/releases/latest` 20 s after startup,
+  then every 12 hours; a failed check is retried after 1, 5 and 30 minutes. That request,
+  and the download, are the only network traffic Reshot makes on its own. Both go through
+  WinHTTP (`reshot-platform::http`), so they use Windows' TLS, certificates and proxy.
+  A newer release starts the UI and shows a VGUI panel in the bottom-right corner, above
+  the taskbar, unfocused and hidden from capture, until Update or Later. It waits while
+  an overlay or a recording is up. **Update** downloads `reshot-<v>-setup.exe` into
+  `%TEMP%eshot-update`, checks it against the SHA-256 digest GitHub reports for the
+  asset, and keeps it open with read-only sharing until the installer exits, so the file
+  that runs is the file that was checked. The installer then runs with `/SILENT /DIR=<the
+  current folder> /CURRENTUSER|/ALLUSERS /RELAUNCH=1`. It closes Reshot through Restart
+  Manager (the shell window quits on `WM_ENDSESSION`), installs, and starts Reshot again
+  as the signed-in user. The installation is found through the installer's uninstall
+  entry (HKCU or HKLM). A copy that is not that installation (portable, developer) gets
+  **Download** instead, which opens the release page. A release without a digest is never
+  installed. The installer is not code signed, so the digest is the only check, and its
+  trust ends where GitHub's does.
 - License: MIT.

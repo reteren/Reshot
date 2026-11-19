@@ -9,11 +9,13 @@ reshot-core.workspace = true
 anyhow.workspace = true
 log.workspace = true
 async-channel = "2"
+sha2 = "0.10.9"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",

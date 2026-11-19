@@ -14,7 +14,12 @@ cargo clippy --workspace -- -D warnings
 cargo run -p reshot -- --capture          # start a capture right away
 cargo run -p reshot -- --settings=info    # open the settings window on a tab
 cargo run -p reshot -- --preview-tray-menu # inspect the native tray menu without starting gpui (debug only)
+cargo run -p reshot -- --preview-update   # the update offer with a made-up release (debug only)
 ```
+
+Debug builds never check for updates on their own. With `RESHOT_UPDATE_PRETEND=1.4.2` set they
+act as that version against the real latest release, two seconds after launch. A developer copy
+is not an installation, so the offer only opens the release page.
 
 Recording needs `ffmpeg.exe`. `pwsh build/fetch-ffmpeg.ps1` downloads the pinned build into
 `build/ffmpeg`, where a debug build can use it. A release build accepts only `ffmpeg.exe`

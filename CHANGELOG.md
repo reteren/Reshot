@@ -3,6 +3,17 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Automatic updates. Shortly after startup, and twice a day after that, Reshot asks GitHub
+  for the latest release. A newer one appears in the bottom-right corner, above the taskbar,
+  until you pick Update or Later. Update downloads the installer, checks it against the
+  SHA-256 GitHub lists for it, installs it silently into the same folder and mode, and
+  starts Reshot again. Portable copies get Download instead, which opens the release page.
+  Turned off with Settings ▸ General ▸ Check for updates automatically.
+
 ## [1.4.3] - Unreleased (test build)
 
 ### Added

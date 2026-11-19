@@ -31,12 +31,11 @@ This file is the record of that, plus what is left.
 - **Settings window rebuilt on Tauri** instead of WPF, then on gpui with the rest in 1.2.5
 - **Per-tool settings**: every tool keeps its own size, opacity and colour
 - **Installer and portable build**, produced by one script
+- **Automatic updates** from GitHub releases, offered in the corner and installed in place
+  with a checksum check (ARCHITECTURE §10)
 
 ## Not done
 
-- **Automatic updates.** Planned in ARCHITECTURE §10; the `update.auto` key exists in the
-  settings and in the UI, but nothing is wired to it. Turning it on
-  changes no behaviour.
 - **Code signing.** Without a certificate SmartScreen warns on first launch. This needs
   money rather than code.
 - **Tiled undo.** History snapshots the whole affected region instead of 256x256 tiles,

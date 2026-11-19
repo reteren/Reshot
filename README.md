@@ -35,6 +35,7 @@ everything outside a non rectangular selection stays transparent, in the clipboa
 - the overlay and the rec indicator are hidden from capture, so they never end up in your own video
 - the installer is around 48 mb because ffmpeg is inside. ffmpeg is gpl, reshot is mit, details in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - it can't come up over a program running as admin, windows doesn't let a normal process do that. for that there's a "start with windows as administrator" checkbox in settings, available after installing for all users in protected Program Files
+- it checks github for a new release at startup and twice a day and offers it in the corner. that's the only network traffic it makes on its own, and the checkbox in settings turns it off. the installer it downloads has to match the sha-256 github lists for it
 - monitors with different dpi scaling aren't supported yet
 - sound from a single app needs windows 11. text recognition in a language needs that language's ocr pack in windows language settings
 

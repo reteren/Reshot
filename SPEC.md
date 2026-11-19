@@ -328,7 +328,7 @@ Stored as JSON in `%AppData%\reshot\settings.json`.
 | `video.corners.enabled` | `true` | Corner brackets around the recorded area |
 | `video.corners.color` | `#3C9898` | Bracket colour |
 | `video.corners.opacity` | `0.7` | Bracket opacity |
-| `update.auto` | `true` | Automatic updates. **Not implemented yet** |
+| `update.auto` | `true` | Check GitHub for a newer release at startup and every 12 hours, and offer it in the corner (ARCHITECTURE §10) |
 | `radial.clickToChoose` | `true` | Keep the radial menu open after the hotkey is released and pick with a left click. Off = the menu is a gesture that ends with the keypress. The settings window offers this inverted, as "Choose by releasing the key" |
 
 The interface is English only, with a fixed dark theme.
@@ -371,6 +371,5 @@ The interface is English only, with a fixed dark theme.
   annotation layer and keeps per-object erasure coverage when moved.
 - Undo stores whole-region snapshots rather than 256x256 tiles, which costs more memory on
   large strokes.
-- Automatic updates are not implemented.
 - MP4 has no alpha channel, so the area outside a non-rectangular recording is black rather
   than transparent.

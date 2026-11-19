@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, GetMessageW, HICON,
     IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MSG, PostMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
-    WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -62,6 +62,9 @@ pub enum ShellEvent {
     TrayQuit,
     /// Another `reshot.exe` was launched and exited in our favour.
     SecondInstance,
+    /// The update check found a newer release. Sent by the app's own checker thread, which
+    /// shares this channel so the offer can start the UI like any other event.
+    UpdateAvailable,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -440,6 +443,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_COMMAND_READY => {
             handle_commands();
+            LRESULT(0)
+        }
+        // Restart Manager sends this when an installer must replace reshot.exe (and Windows
+        // at sign-out): leave the way the tray's Quit does, so a recording is finalised.
+        WM_ENDSESSION => {
+            if wparam.0 != 0 {
+                log::info!("Shell: session ending or the installer needs our files; quitting.");
+                emit(ShellEvent::TrayQuit);
+            }
             LRESULT(0)
         }
         WM_DESTROY => {

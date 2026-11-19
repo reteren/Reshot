@@ -114,6 +114,9 @@ Root: HKCU; Subkey: "Control Panel\Keyboard"; ValueType: dword; \
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; An update started from Reshot runs this installer silently with /RELAUNCH=1; Restart
+; Manager closed Reshot for the copy, so it is started again here, as the signed-in user.
+Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
 
 [UninstallRun]
 ; The app lives in the tray; kill it so its files are not locked during uninstall.
@@ -125,6 +128,11 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM reshot.exe"; \
 function IsPerUserInstall: Boolean;
 begin
   Result := not IsAdminInstallMode;
+end;
+
+function RelaunchRequested: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
 // Settings and logs live in %AppData%\reshot. Offer to remove them, but never assume:
