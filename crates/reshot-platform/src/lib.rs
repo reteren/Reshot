@@ -6,6 +6,7 @@ pub mod browser;
 pub mod clipboard;
 pub mod http;
 pub mod installer;
+pub mod print_screen;
 pub mod security;
 pub mod shell;
 pub mod single_instance;

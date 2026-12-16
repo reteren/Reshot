@@ -246,5 +246,7 @@
   "&Capture": "&Opnemen",
   "&Settings…": "&Instellingen…",
   "&Pause hotkey": "Sneltoets &pauzeren",
-  "&Quit": "&Afsluiten"
+  "&Quit": "&Afsluiten",
+  "Reshot: Print Screen is taken by Windows": "Reshot: Print Screen is bezet door Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows stuurt de Print Screen-toets naar het Knipprogramma, dus Reshot krijgt hem nooit en de sneltoets doet niets.\n\nDeze Windows-snelkoppeling nu uitschakelen? Het is Instellingen > Toegankelijkheid > Toetsenbord > 'De Print Screen-toets gebruiken om schermopname te openen'.\n\nKiest u Nee, stel dan in de instellingen van Reshot een andere sneltoets in, bijvoorbeeld Ctrl+PrtScn."
 }

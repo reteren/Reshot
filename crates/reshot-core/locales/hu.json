@@ -246,5 +246,7 @@
   "&Capture": "&Képernyőkép",
   "&Settings…": "&Beállítások…",
   "&Pause hotkey": "Billentyű &szüneteltetése",
-  "&Quit": "&Kilépés"
+  "&Quit": "&Kilépés",
+  "Reshot: Print Screen is taken by Windows": "Reshot: a Print Screen billentyűt a Windows foglalja",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "A Windows a Print Screen billentyűt a Kivágóeszköznek küldi, ezért a Reshot sosem kapja meg, és a gyorsbillentyű nem csinál semmit.\n\nKikapcsolja most ezt a Windows-billentyűparancsot? Itt található: Beállítások > Kisegítő lehetőségek > Billentyűzet > „Képernyőkivágás megnyitása a Print Screen gombbal”.\n\nHa a Nem lehetőséget választja, adjon meg másik gyorsbillentyűt a Reshot beállításaiban, például Ctrl+PrtScn."
 }

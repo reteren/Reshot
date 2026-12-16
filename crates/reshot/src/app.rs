@@ -59,9 +59,45 @@ pub fn register_startup_hotkeys(shell: &Shell, s: &AppSettings) -> u32 {
     vk
 }
 
+/// True when `text` is a bare Print Screen and Windows hands that key to its Snipping Tool.
+/// `RegisterHotKey` succeeds anyway and `WM_HOTKEY` never comes, so this is the only sign.
+pub fn print_screen_conflict(text: &str) -> bool {
+    HotkeyDefinition::parse(text).is_ok_and(|def| def.is_bare_print_screen())
+        && reshot_platform::print_screen::taken_by_snipping()
+}
+
+/// Asks whether to turn off the Windows Print Screen shortcut and does it on Yes. Returns
+/// false when the user said No. A modal message box, not a balloon: until this is settled
+/// the hotkey is dead, and a balloon is exactly what nobody noticed before.
+pub fn ask_release_print_screen() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    };
+    let title = windows::core::HSTRING::from(tr("Reshot: Print Screen is taken by Windows"));
+    let text = windows::core::HSTRING::from(tr(
+        "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.",
+    ));
+    // SAFETY: plain modal message box with no owner.
+    let answer = unsafe {
+        MessageBoxW(None, &text, &title, MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST)
+    };
+    if answer != IDYES {
+        log::info!("Hotkey: the user kept the Windows Print Screen shortcut.");
+        return false;
+    }
+    match reshot_platform::print_screen::release_from_snipping() {
+        Ok(()) => log::info!("Hotkey: turned off the Windows Print Screen shortcut at the user's request."),
+        Err(e) => log::error!("Hotkey: {e:#}"),
+    }
+    true
+}
+
 fn register_main(shell: &Shell, text: &str) -> u32 {
     match HotkeyDefinition::parse(text) {
         Ok(def) => {
+            if def.is_bare_print_screen() && reshot_platform::print_screen::taken_by_snipping() {
+                log::warn!("Hotkey: Windows sends Print Screen to the Snipping Tool; WM_HOTKEY will not arrive until that shortcut is off.");
+            }
             if let Err(e) = shell.register_hotkey(HotkeySlot::Main, &def) {
                 log::error!("{e}");
                 shell.show_balloon(
@@ -471,6 +507,13 @@ pub fn apply_settings(cx: &mut App, updated: AppSettings) {
     if !app.paused && !old.hotkey.eq_ignore_ascii_case(&updated.hotkey) {
         app.shell.unregister_hotkey(HotkeySlot::Main);
         app.register_main_hotkey(&updated.hotkey);
+        // Picked by hand, so ask even if startup was once told No. Off the UI thread: the
+        // message box is modal and would freeze every window while it waits.
+        if print_screen_conflict(&updated.hotkey) {
+            std::thread::spawn(|| {
+                ask_release_print_screen();
+            });
+        }
     }
     crate::updater::set_enabled(updated.update.auto);
     log::info!("Settings updated from the settings window.");

@@ -246,5 +246,7 @@
   "&Capture": "&Λήψη",
   "&Settings…": "&Ρυθμίσεις…",
   "&Pause hotkey": "&Παύση συντόμευσης",
-  "&Quit": "Έ&ξοδος"
+  "&Quit": "Έ&ξοδος",
+  "Reshot: Print Screen is taken by Windows": "Reshot: το πλήκτρο Print Screen το κρατά τα Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Τα Windows στέλνουν το πλήκτρο Print Screen στο Εργαλείο αποκομμάτων, οπότε το Reshot δεν το λαμβάνει ποτέ και η συντόμευση δεν κάνει τίποτα.\n\nΝα απενεργοποιηθεί τώρα αυτή η συντόμευση των Windows; Βρίσκεται στις Ρυθμίσεις > Προσβασιμότητα > Πληκτρολόγιο > «Χρήση του κουμπιού Print Screen για άνοιγμα της λήψης οθόνης».\n\nΑν επιλέξετε Όχι, ορίστε άλλη συντόμευση στις ρυθμίσεις του Reshot, για παράδειγμα Ctrl+PrtScn."
 }

@@ -246,5 +246,7 @@
   "&Capture": "&Skjermbilde",
   "&Settings…": "&Innstillinger…",
   "&Pause hotkey": "&Pause hurtigtast",
-  "&Quit": "&Avslutt"
+  "&Quit": "&Avslutt",
+  "Reshot: Print Screen is taken by Windows": "Reshot: Print Screen er opptatt av Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows sender Print Screen-tasten til Utklippsverktøy, så Reshot får den aldri, og hurtigtasten gjør ingenting.\n\nVil du slå av denne Windows-snarveien nå? Den ligger under Innstillinger > Tilgjengelighet > Tastatur > «Bruk Print Screen-knappen til å åpne skjermopptak».\n\nHvis du velger Nei, velg en annen hurtigtast i Reshot-innstillingene, for eksempel Ctrl+PrtScn."
 }

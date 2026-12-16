@@ -246,5 +246,7 @@
   "&Capture": "&Снимак",
   "&Settings…": "&Подешавања…",
   "&Pause hotkey": "&Паузирај пречицу",
-  "&Quit": "&Изађи"
+  "&Quit": "&Изађи",
+  "Reshot: Print Screen is taken by Windows": "Reshot: тастер Print Screen заузео је Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows шаље тастер Print Screen алатки за исецање, па га Reshot никад не добија и пречица не ради.\n\nИскључити ову Windows пречицу сада? Налази се у Подешавања > Приступачност > Тастатура > „Користи тастер Print Screen за отварање снимања екрана“.\n\nАко изаберете „Не“, изаберите другу пречицу у подешавањима Reshot-а, на пример Ctrl+PrtScn."
 }

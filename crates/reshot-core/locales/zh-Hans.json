@@ -246,5 +246,7 @@
   "&Capture": "截图(&C)",
   "&Settings…": "设置(&S)…",
   "&Pause hotkey": "暂停快捷键(&P)",
-  "&Quit": "退出(&Q)"
+  "&Quit": "退出(&Q)",
+  "Reshot: Print Screen is taken by Windows": "Reshot：Print Screen 键被 Windows 占用",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows 会把 Print Screen 键交给截图工具，所以 Reshot 收不到该键，快捷键不起作用。\n\n现在关闭这个 Windows 快捷方式吗？位置：设置 > 辅助功能 > 键盘 >“使用 Print Screen 键打开屏幕截图”。\n\n如果选择“否”，请在 Reshot 设置中换一个快捷键，例如 Ctrl+PrtScn。"
 }

@@ -28,6 +28,9 @@ section!(AppSettings {
     hotkey: String = "PrtScn".into(),
     /// Optional global hotkey for instant audio recording. Empty = off.
     audio_hotkey: String = String::new(),
+    /// The user answered No to turning off the Windows 11 Print Screen snipping shortcut;
+    /// startup no longer asks. Choosing PrtScn again in the settings window still does.
+    keep_windows_print_screen: bool = false,
     dim: DimSettings = DimSettings::default(),
     overlay: OverlaySettings = OverlaySettings::default(),
     paths: PathSettings = PathSettings::default(),
