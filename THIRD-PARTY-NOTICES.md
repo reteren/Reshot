@@ -16,6 +16,12 @@ The build scripts and package provenance are available from
 [pinned release page](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-07-31-14-10).
 Accordingly, the corresponding source for the FFmpeg binary Reshot ships is available there.
 
+## Microsoft Visual C++ runtime
+
+`msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` are the unmodified Microsoft
+Visual C++ 2015-2022 runtime files from the Visual Studio redistributable folder, shipped
+beside `reshot.exe` under the redistribution terms of the Microsoft Visual Studio license.
+
 ## Roboto
 
 The Rust build embeds Roboto 3.015 (Thin, Light, Regular and Bold), Copyright 2011 The

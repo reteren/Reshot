@@ -78,6 +78,22 @@ Copy-Item $ffmpegExe (Join-Path $stage 'ffmpeg.exe') -Force
 if ((Get-FileHash -LiteralPath (Join-Path $stage 'ffmpeg.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedFfmpegHash) {
     Fail 'Staged FFmpeg SHA-256 mismatch; refusing to package.'
 }
+# reshot.exe links the Visual C++ runtime dynamically (the prebuilt Skia is C++ built with /MD)
+# and a fresh Windows does not have it: without these DLLs beside it reshot.exe does not start.
+# App-local copies are Microsoft's supported alternative to vc_redist, which needs admin rights
+# and would not help the portable ZIP.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path $vswhere)) { Fail "vswhere.exe not found; Visual Studio (Build Tools) with the C++ workload is required." }
+$crtDir = & $vswhere -latest -products * -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll' |
+    Split-Path -Parent | Sort-Object { [version](Split-Path (Split-Path (Split-Path $_ -Parent) -Parent) -Leaf) } |
+    Select-Object -Last 1
+if (-not $crtDir) { Fail 'Visual C++ redistributable DLLs (VC\Redist\MSVC\...\x64) not found.' }
+Write-Host "  VC++ runtime from $crtDir"
+foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+    $src = Join-Path $crtDir $dll
+    if (-not (Test-Path $src)) { Fail "Missing $src" }
+    Copy-Item $src (Join-Path $stage $dll) -Force
+}
 Copy-Item (Join-Path $repo 'LICENSE') $stage -Force
 Copy-Item (Join-Path $repo 'README.md') $stage -Force
 Copy-Item (Join-Path $repo 'THIRD-PARTY-NOTICES.md') $stage -Force
