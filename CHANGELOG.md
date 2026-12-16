@@ -3,6 +3,19 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.5] - Unreleased (test build)
+
+### Fixed
+
+- On a fresh Windows 11 the hotkey looked dead. Windows hands a bare Print Screen to its
+  Snipping Tool while still letting Reshot register the key, so nothing failed and nothing
+  happened. Reshot now notices that and asks once whether to turn the Windows shortcut off
+  (it takes effect at once); choosing PrtScn again in Settings asks again. Ctrl+PrtScn and
+  other keys were never affected. Installs for all users, where the installer's checkbox is
+  not offered, are covered too.
+- Reshot no longer needs the Visual C++ Redistributable installed: the runtime DLLs ship
+  beside reshot.exe in the installer and the portable ZIP, so a clean Windows starts it.
+
 ## [1.4.4] - Unreleased (test build)
 
 ### Added
