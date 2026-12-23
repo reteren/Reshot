@@ -248,5 +248,7 @@
   "&Capture": "キャプチャ(&C)",
   "&Settings…": "設定(&S)…",
   "&Pause hotkey": "ショートカットを一時停止(&P)",
-  "&Quit": "終了(&Q)"
+  "&Quit": "終了(&Q)",
+  "Reshot: Print Screen is taken by Windows": "Reshot: PrintScreen キーが Windows に使われています",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows が PrintScreen キーを Snipping Tool に送るため、Reshot はキーを受け取れず、ホットキーが動作しません。\n\nこの Windows のショートカットを今すぐオフにしますか？ 設定 > アクセシビリティ > キーボード >「PrintScreen キーを使用して画面キャプチャを開く」にあります。\n\n[いいえ] を選んだ場合は、Reshot の設定で別のホットキー (例: Ctrl+PrtScn) を選んでください。"
 }

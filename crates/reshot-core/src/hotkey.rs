@@ -78,6 +78,12 @@ impl HotkeyDefinition {
             key_name,
         })
     }
+
+    /// Print Screen with no modifier: the one binding the Windows 11 snipping shortcut
+    /// swallows. Ctrl+PrtScn and the like still reach the hotkey.
+    pub fn is_bare_print_screen(&self) -> bool {
+        self.virtual_key == 0x2C && (self.modifiers.0 & !HotkeyModifiers::NO_REPEAT.0) == 0
+    }
 }
 
 impl fmt::Display for HotkeyDefinition {
@@ -158,6 +164,14 @@ mod tests {
         assert!(!d.modifiers.contains(HotkeyModifiers::CONTROL));
         assert!(!d.modifiers.contains(HotkeyModifiers::ALT));
         assert!(d.modifiers.contains(HotkeyModifiers::NO_REPEAT));
+    }
+
+    #[test]
+    fn only_a_bare_prtscn_is_bare_print_screen() {
+        assert!(HotkeyDefinition::parse("PrtScn").unwrap().is_bare_print_screen());
+        assert!(!HotkeyDefinition::parse("Ctrl+PrtScn").unwrap().is_bare_print_screen());
+        assert!(!HotkeyDefinition::parse("Shift+PrtScn").unwrap().is_bare_print_screen());
+        assert!(!HotkeyDefinition::parse("F12").unwrap().is_bare_print_screen());
     }
 
     #[test]

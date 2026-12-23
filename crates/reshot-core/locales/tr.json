@@ -248,5 +248,7 @@
   "&Capture": "&Ekran görüntüsü",
   "&Settings…": "&Ayarlar…",
   "&Pause hotkey": "Kısayolu &duraklat",
-  "&Quit": "Çı&kış"
+  "&Quit": "Çı&kış",
+  "Reshot: Print Screen is taken by Windows": "Reshot: Print Screen tuşu Windows tarafından kullanılıyor",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows, Print Screen tuşunu Ekran Alıntısı Aracı'na gönderiyor; bu yüzden Reshot tuşu hiç almıyor ve kısayol hiçbir şey yapmıyor.\n\nBu Windows kısayolu şimdi kapatılsın mı? Ayarlar > Erişilebilirlik > Klavye > \"Ekran yakalamayı açmak için Print Screen düğmesini kullan\" altında bulunur.\n\nHayır'ı seçerseniz Reshot ayarlarında başka bir kısayol seçin, örneğin Ctrl+PrtScn."
 }

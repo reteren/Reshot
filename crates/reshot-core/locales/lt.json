@@ -248,5 +248,7 @@
   "&Capture": "&Ekrano kopija",
   "&Settings…": "&Parametrai…",
   "&Pause hotkey": "&Pristabdyti klavišą",
-  "&Quit": "&Išeiti"
+  "&Quit": "&Išeiti",
+  "Reshot: Print Screen is taken by Windows": "Reshot: klavišą Print Screen užėmė Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows siunčia klavišą Print Screen Iškarpų įrankiui, todėl Reshot jo niekada negauna ir spartusis klavišas nieko nedaro.\n\nIšjungti šį Windows spartųjį klavišą dabar? Jis yra Parametrai > Pritaikymas neįgaliesiems > Klaviatūra > „Naudoti mygtuką Print Screen ekrano kopijai atidaryti“.\n\nJei pasirinksite Ne, Reshot nustatymuose pasirinkite kitą spartųjį klavišą, pavyzdžiui, Ctrl+PrtScn."
 }

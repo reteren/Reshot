@@ -132,11 +132,16 @@ pub fn trusted_installation() -> Result<TrustedInstallation> {
         files.push(check_protected_object(&path, installer)?);
     }
     files.push(check_protected_object(&executable, installer)?);
-    let ffmpeg = directory.join("ffmpeg.exe");
-    match std::fs::symlink_metadata(&ffmpeg) {
-        Ok(_) => files.push(check_protected_object(&ffmpeg, installer)?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("checking bundled FFmpeg permissions"),
+    // FFmpeg, and the Visual C++ runtime shipped app-local because a fresh Windows lacks it.
+    // The loader has already mapped the DLLs by now, so this pins them against replacement
+    // rather than vetting them; the protected directory is what keeps a planted one out.
+    for name in ["ffmpeg.exe", "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
+        let bundled = directory.join(name);
+        match std::fs::symlink_metadata(&bundled) {
+            Ok(_) => files.push(check_protected_object(&bundled, installer)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("checking bundled {name} permissions")),
+        }
     }
     Ok(TrustedInstallation { _files: files })
 }

@@ -82,6 +82,13 @@ fn main() {
     i18n::apply(lang_override.as_deref().unwrap_or(&s.language));
     log::info!("Startup: interface language {}.", i18n::current().code);
     let main_vk = app::register_startup_hotkeys(&shell, &s);
+    // On a fresh Windows 11 the default hotkey looks dead: the Snipping Tool takes Print
+    // Screen while RegisterHotKey still reports success. Asked before the UI exists, once,
+    // until the user answers No.
+    if !s.keep_windows_print_screen && app::print_screen_conflict(&s.hotkey) && !app::ask_release_print_screen() {
+        settings.current_mut().keep_windows_print_screen = true;
+        settings.save();
+    }
     // The update check shares the shell's channel: a newer release starts the UI like a click.
     updater::start(s.update.auto, events_tx);
 

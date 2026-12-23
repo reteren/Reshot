@@ -248,5 +248,7 @@
   "&Capture": "캡처(&C)",
   "&Settings…": "설정(&S)…",
   "&Pause hotkey": "단축키 일시 중지(&P)",
-  "&Quit": "종료(&Q)"
+  "&Quit": "종료(&Q)",
+  "Reshot: Print Screen is taken by Windows": "Reshot: Print Screen 키를 Windows가 사용 중입니다",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows가 Print Screen 키를 캡처 도구로 보내므로 Reshot이 키를 받지 못해 단축키가 동작하지 않습니다.\n\n이 Windows 바로 가기를 지금 끌까요? 설정 > 접근성 > 키보드 > \"Print Screen 키를 사용하여 화면 캡처 열기\"에 있습니다.\n\n아니요를 선택하면 Reshot 설정에서 다른 단축키를 지정하세요. 예: Ctrl+PrtScn."
 }

@@ -25,6 +25,12 @@ kept in `third_party`; the changes are listed in
 [third_party/gpui/NEMORA.md](third_party/gpui/NEMORA.md) and
 [third_party/RESHOT.md](third_party/RESHOT.md).
 
+## Microsoft Visual C++ runtime
+
+`msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` are the unmodified Microsoft
+Visual C++ 2015-2022 runtime files from the Visual Studio redistributable folder, shipped
+beside `reshot.exe` under the redistribution terms of the Microsoft Visual Studio license.
+
 ## Roboto
 
 The Rust build embeds Roboto 3.015 (Thin, Light, Regular and Bold), Copyright 2011 The

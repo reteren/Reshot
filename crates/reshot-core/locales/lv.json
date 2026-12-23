@@ -248,5 +248,7 @@
   "&Capture": "&Ekrānuzņēmums",
   "&Settings…": "&Iestatījumi…",
   "&Pause hotkey": "&Pauzēt īsinājumtaustiņu",
-  "&Quit": "&Iziet"
+  "&Quit": "&Iziet",
+  "Reshot: Print Screen is taken by Windows": "Reshot: taustiņu Print Screen aizņēmusi Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows sūta taustiņu Print Screen izgriešanas rīkam, tāpēc Reshot to nekad nesaņem un karstais taustiņš neko nedara.\n\nIzslēgt šo Windows saīsni tagad? Tā atrodas sadaļā Iestatījumi > Pieejamība > Tastatūra > “Izmantot pogu Print Screen, lai atvērtu ekrāna tveršanu”.\n\nJa izvēlaties Nē, Reshot iestatījumos iestatiet citu karsto taustiņu, piemēram, Ctrl+PrtScn."
 }

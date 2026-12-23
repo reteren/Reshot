@@ -248,5 +248,7 @@
   "&Capture": "&Snímek",
   "&Settings…": "&Nastavení…",
   "&Pause hotkey": "&Pozastavit zkratku",
-  "&Quit": "&Ukončit"
+  "&Quit": "&Ukončit",
+  "Reshot: Print Screen is taken by Windows": "Reshot: klávesu Print Screen zabral Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows posílá klávesu Print Screen Nástroji pro výstřižky, takže ji Reshot nikdy nedostane a klávesová zkratka nic nedělá.\n\nVypnout tuto zkratku Windows teď? Je v Nastavení > Přístupnost > Klávesnice > „Použít klávesu Print Screen k otevření výstřižku obrazovky“.\n\nPokud zvolíte Ne, vyberte v nastavení Reshotu jinou klávesovou zkratku, například Ctrl+PrtScn."
 }

@@ -3,7 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.6] - Unreleased (test build)
 
 ### Added
 
@@ -12,6 +12,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - Editing a text works as in any text field: a caret that goes where you click, selection with
   the mouse and Shift, word steps with Ctrl, cut, copy and paste, undo within the text. A
   double-click selects a word, a triple click everything.
+- Hide cursor movement from other applications (Settings ▸ Overlay, available when "Hide
+  the overlay from other applications" is on): freezes the system cursor in place on screen
+  shares and recordings via `ClipCursor` while reading raw mouse input (`WM_INPUT`) and
+  drawing a virtual cursor inside the hidden overlay. On exit, the real cursor resumes from
+  the exact point where it froze.
 - The last text style is used again in the next capture while Reshot runs.
 - Lists in the settings scroll smoothly, and the middle mouse button scrolls them too.
 
@@ -37,9 +42,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   killed, while it rewrote the whole file to move its index to the front. The video is now
   written in fragments that play whatever happens, and the encoder has 20 seconds. If the sound
   cannot be added the video is saved without it, and if that fails too it is kept in `%TEMP%`.
-- With "Hide cursor movement from other applications" on, the real cursor could move together
-  with the drawn one. Windows drops the lock on the cursor when the foreground changes; it is
-  now checked on every mouse message and set again.
+- When "Hide the overlay from other applications" is on, the overlay no longer switches the
+  system cursor to a crosshair, I-beam, hand or resize arrows, which previously remained
+  visible on screen shares despite `WDA_EXCLUDEFROMCAPTURE`.
 - Recordings carry the complete BT.709 colour tags. Primaries and transfer were left unknown, so a
   player could show slightly different colours.
 - The settings window can be dragged by the whole strip above the tabs, not only by the line of
@@ -53,19 +58,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [1.4.5] - Unreleased (test build)
 
-### Added
-
-- Hide cursor movement from other applications (Settings ▸ Overlay, available when "Hide
-  the overlay from other applications" is on): freezes the system cursor in place on screen
-  shares and recordings via `ClipCursor` while reading raw mouse input (`WM_INPUT`) and
-  drawing a virtual cursor inside the hidden overlay. On exit, the real cursor resumes from
-  the exact point where it froze.
-
 ### Fixed
 
-- When "Hide the overlay from other applications" is on, the overlay no longer switches the
-  system cursor to a crosshair, I-beam, hand or resize arrows, which previously remained
-  visible on screen shares despite `WDA_EXCLUDEFROMCAPTURE`.
+- On a fresh Windows 11 the hotkey looked dead. Windows hands a bare Print Screen to its
+  Snipping Tool while still letting Reshot register the key, so nothing failed and nothing
+  happened. Reshot now notices that and asks once whether to turn the Windows shortcut off
+  (it takes effect at once); choosing PrtScn again in Settings asks again. Ctrl+PrtScn and
+  other keys were never affected. Installs for all users, where the installer's checkbox is
+  not offered, are covered too.
+- Reshot no longer needs the Visual C++ Redistributable installed: the runtime DLLs ship
+  beside reshot.exe in the installer and the portable ZIP, so a clean Windows starts it.
 
 ## [1.4.4] - Unreleased (test build)
 

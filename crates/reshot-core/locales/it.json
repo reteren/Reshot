@@ -248,5 +248,7 @@
   "&Capture": "&Cattura",
   "&Settings…": "&Impostazioni…",
   "&Pause hotkey": "&Sospendi scorciatoia",
-  "&Quit": "&Esci"
+  "&Quit": "&Esci",
+  "Reshot: Print Screen is taken by Windows": "Reshot: il tasto Stamp è occupato da Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows invia il tasto Stamp allo Strumento di cattura, quindi Reshot non lo riceve mai e la scorciatoia non fa nulla.\n\nDisattivare ora questa scorciatoia di Windows? Si trova in Impostazioni > Accessibilità > Tastiera > \"Usa il tasto Stamp per aprire l'acquisizione dello schermo\".\n\nSe scegli No, imposta un'altra scorciatoia nelle impostazioni di Reshot, ad esempio Ctrl+PrtScn."
 }

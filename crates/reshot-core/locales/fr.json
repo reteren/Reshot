@@ -248,5 +248,7 @@
   "&Capture": "&Capturer",
   "&Settings…": "&Paramètres…",
   "&Pause hotkey": "Mettre le raccourci en &pause",
-  "&Quit": "&Quitter"
+  "&Quit": "&Quitter",
+  "Reshot: Print Screen is taken by Windows": "Reshot : la touche Impr. écran est prise par Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows envoie la touche Impr. écran à l'Outil Capture d'écran, si bien que Reshot ne la reçoit jamais et que le raccourci ne fait rien.\n\nDésactiver ce raccourci Windows maintenant ? Il se trouve dans Paramètres > Accessibilité > Clavier > « Utiliser la touche Impr. écran pour ouvrir la capture d'écran ».\n\nSi vous choisissez Non, choisissez un autre raccourci dans les paramètres de Reshot, par exemple Ctrl+PrtScn."
 }

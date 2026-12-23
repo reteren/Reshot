@@ -248,5 +248,7 @@
   "&Capture": "&Kuvatõmmis",
   "&Settings…": "&Sätted…",
   "&Pause hotkey": "&Peata kiirklahv",
-  "&Quit": "&Välju"
+  "&Quit": "&Välju",
+  "Reshot: Print Screen is taken by Windows": "Reshot: Print Screeni klahv on Windowsi käes",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows saadab Print Screeni klahvi Lõikeriistale, nii et Reshot ei saa seda kunagi ja kiirklahv ei tee midagi.\n\nKas lülitada see Windowsi otsetee kohe välja? See asub Sätted > Hõlbustus > Klaviatuur > „Kasuta ekraanikuva avamiseks klahvi Print Screen“.\n\nKui valite Ei, määrake Reshoti sätetes muu kiirklahv, näiteks Ctrl+PrtScn."
 }

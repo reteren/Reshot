@@ -248,5 +248,7 @@
   "&Capture": "&Captură",
   "&Settings…": "&Setări…",
   "&Pause hotkey": "&Întrerupe comanda rapidă",
-  "&Quit": "&Ieșire"
+  "&Quit": "&Ieșire",
+  "Reshot: Print Screen is taken by Windows": "Reshot: tasta Print Screen este ocupată de Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows trimite tasta Print Screen către Instrumentul de decupare, așa că Reshot nu o primește niciodată și comanda rapidă nu face nimic.\n\nDezactivați acum această comandă rapidă Windows? Se află în Setări > Accesibilitate > Tastatură > „Utilizați butonul Print Screen pentru a deschide captura de ecran”.\n\nDacă alegeți Nu, alegeți altă comandă rapidă în setările Reshot, de exemplu Ctrl+PrtScn."
 }

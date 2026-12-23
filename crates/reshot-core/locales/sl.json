@@ -248,5 +248,7 @@
   "&Capture": "&Zajem",
   "&Settings…": "&Nastavitve…",
   "&Pause hotkey": "&Začasno ustavi bližnjico",
-  "&Quit": "&Izhod"
+  "&Quit": "&Izhod",
+  "Reshot: Print Screen is taken by Windows": "Reshot: tipko Print Screen je zasedel Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows pošilja tipko Print Screen orodju za izrezovanje, zato je Reshot nikoli ne dobi in bližnjica ne naredi ničesar.\n\nŽelite zdaj izklopiti to bližnjico sistema Windows? Najdete jo v Nastavitve > Dostopnost > Tipkovnica > »Uporabi tipko Print Screen za odpiranje zajema zaslona«.\n\nČe izberete Ne, v nastavitvah Reshota izberite drugo bližnjico, na primer Ctrl+PrtScn."
 }

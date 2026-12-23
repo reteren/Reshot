@@ -248,5 +248,7 @@
   "&Capture": "&Снимок",
   "&Settings…": "&Настройки…",
   "&Pause hotkey": "&Приостановить горячую клавишу",
-  "&Quit": "&Выход"
+  "&Quit": "&Выход",
+  "Reshot: Print Screen is taken by Windows": "Reshot: клавишу Print Screen заняла Windows",
+  "Windows sends the Print Screen key to its Snipping Tool, so Reshot never receives it and the hotkey does nothing.\n\nTurn off this Windows shortcut now? It is Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\".\n\nIf you choose No, pick another hotkey in Reshot settings, for example Ctrl+PrtScn.": "Windows отдаёт клавишу Print Screen «Ножницам», поэтому Reshot её не получает и горячая клавиша не срабатывает.\n\nОтключить этот ярлык Windows сейчас? Это Параметры > Специальные возможности > Клавиатура > «Использовать кнопку Print Screen, чтобы запустить функцию создания фрагмента экрана».\n\nЕсли выберете «Нет», назначьте другую горячую клавишу в настройках Reshot, например Ctrl+PrtScn."
 }
