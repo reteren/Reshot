@@ -1,7 +1,7 @@
 //! Icons compiled into the binary. Everything under `assets/` is embedded, so adding an icon
 //! is just dropping the file in; gpui asks for it by path (`icons/brush.svg`).
 
-use gpui::{AssetSource, Result, SharedString};
+use gpui_kit::{AssetSource, Result, SharedString};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
 
@@ -31,7 +31,7 @@ const ROBOTO: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/ReshotRoboto-Bold.ttf"),
 ];
 
-pub fn register_fonts(cx: &gpui::App) {
+pub fn register_fonts(cx: &gpui_kit::App) {
     let fonts = ROBOTO.iter().map(|bytes| Cow::Borrowed(*bytes)).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         log::error!("Fonts: could not register Roboto: {e:#}");

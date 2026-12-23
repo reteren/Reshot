@@ -10,7 +10,7 @@ reshot-capture.workspace = true
 reshot-platform.workspace = true
 reshot-recording.workspace = true
 reshot-ocr.workspace = true
-gpui.workspace = true
+gpui-kit.workspace = true
 anyhow.workspace = true
 log.workspace = true
 parking_lot.workspace = true
@@ -24,7 +24,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_UI_HiDpi",
 ] }
-rust-embed = "8.13.0"
+rust-embed = { version = "8.13.0", features = ["include-exclude"] }
 rfd = "0.15"
 
 [build-dependencies]

@@ -9,7 +9,7 @@
 // The full reference palette is kept in one place; the settings dialog (R9) uses the rest.
 #![allow(dead_code)]
 
-use gpui::{
+use gpui_kit::{
     AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString,
     Stateful, StatefulInteractiveElement, Styled, div, px, rgb, rgba, svg,
 };
@@ -238,14 +238,14 @@ pub fn icon_button(
 }
 
 /// VGUI tooltip: the panel tint with a raised bevel, 11 px light text.
-pub fn tooltip(text: &'static str) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    move |_, cx| gpui::AppContext::new(cx, |_| Tooltip(text)).into()
+pub fn tooltip(text: &'static str) -> impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyView + 'static {
+    move |_, cx| gpui_kit::AppContext::new(cx, |_| Tooltip(text)).into()
 }
 
 struct Tooltip(&'static str);
 
-impl gpui::Render for Tooltip {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+impl gpui_kit::Render for Tooltip {
+    fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
         div()
             .font_family(FONT)
             .bg(panel_bg())

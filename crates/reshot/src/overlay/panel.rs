@@ -8,15 +8,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{
+use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, ElementId, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, ScrollWheelEvent, SharedString, StatefulInteractiveElement,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, ScrollEvent, SharedString, StatefulInteractiveElement,
     Styled, Window, canvas, div, linear_color_stop, linear_gradient, px, rgb, rgba, svg, uniform_list,
 };
 use reshot_core::editor::{DrawTool, Editor};
 use reshot_core::fonts;
 use reshot_core::skia::Color;
-use reshot_core::tools::BrushSettings;
+use reshot_core::tools::{BrushSettings, MAX_FONT, MIN_FONT};
 
 use super::Overlay;
 use crate::theme;
@@ -355,7 +355,7 @@ impl PanelState {
     }
 
     /// The caret position under a point, from the layout measured at the last paint.
-    fn hex_index_at(&self, p: gpui::Point<Pixels>) -> usize {
+    fn hex_index_at(&self, p: gpui_kit::Point<Pixels>) -> usize {
         let layout = self.hex_layout.borrow();
         let x = p.x - layout.0;
         let nearest = layout
@@ -367,8 +367,11 @@ impl PanelState {
         nearest.unwrap_or(self.hex.text.len()).min(self.hex.text.len())
     }
 
-    pub(crate) fn slider_value(&self, s: Slider, b: &BrushSettings) -> (f32, f32, f32) {
+    /// A slider's value and range for a tool. A text dragged by its corner may be larger than its
+    /// slider reaches.
+    pub(crate) fn slider_value(&self, s: Slider, tool: DrawTool, b: &BrushSettings) -> (f32, f32, f32) {
         match s {
+            Slider::Size if tool == DrawTool::Text => (b.thickness, MIN_FONT, 200.0),
             Slider::Size => (b.thickness, 1.0, 200.0),
             Slider::Opacity => (b.opacity * 100.0, 0.0, 100.0),
             Slider::Hardness => (b.hardness * 100.0, 0.0, 100.0),
@@ -379,6 +382,7 @@ impl PanelState {
 pub(crate) fn set_slider(editor: &mut Editor, tool: DrawTool, s: Slider, v: f32) {
     let b = editor.settings_mut(tool);
     match s {
+        Slider::Size if tool == DrawTool::Text => b.thickness = v.round().clamp(MIN_FONT, MAX_FONT),
         Slider::Size => b.thickness = v.round().clamp(1.0, 200.0),
         Slider::Opacity => b.opacity = (v.round() / 100.0).clamp(0.0, 1.0),
         Slider::Hardness => b.hardness = (v.round() / 100.0).clamp(0.0, 1.0),
@@ -401,7 +405,7 @@ pub fn panel_height(tool: DrawTool) -> f32 {
 }
 
 fn label(text: impl Into<SharedString>) -> Div {
-    div().text_size(px(12.)).font_weight(gpui::FontWeight::LIGHT).text_color(theme::text()).child(text.into())
+    div().text_size(px(12.)).font_weight(gpui_kit::FontWeight::LIGHT).text_color(theme::text()).child(text.into())
 }
 
 /// Records an element's bounds during paint, for mapping the mouse onto it.
@@ -409,7 +413,7 @@ fn track_bounds(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
     canvas(move |b, _, _| cell.set(b), |_, _, _, _| {}).absolute().size_full()
 }
 
-fn frac(cell: &Cell<Bounds<Pixels>>, p: gpui::Point<Pixels>) -> (f32, f32) {
+fn frac(cell: &Cell<Bounds<Pixels>>, p: gpui_kit::Point<Pixels>) -> (f32, f32) {
     let b = cell.get();
     let w = f32::from(b.size.width).max(1.0);
     let h = f32::from(b.size.height).max(1.0);
@@ -420,13 +424,13 @@ fn frac(cell: &Cell<Bounds<Pixels>>, p: gpui::Point<Pixels>) -> (f32, f32) {
 }
 
 impl Overlay {
-    fn panel_drag_to(&mut self, d: Drag, p: gpui::Point<Pixels>) {
+    fn panel_drag_to(&mut self, d: Drag, p: gpui_kit::Point<Pixels>) {
         let Some(tool) = self.tool() else { return };
         match d {
             Drag::Slider(s) => {
                 let idx = s as usize;
                 let (fx, _) = frac(&self.panel.bounds[idx], p);
-                let (_, min, max) = self.panel.slider_value(s, self.editor.settings(tool));
+                let (_, min, max) = self.panel.slider_value(s, tool, self.editor.settings(tool));
                 set_slider(&mut self.editor, tool, s, min + fx * (max - min));
             }
             Drag::Sv => {
@@ -472,7 +476,7 @@ impl Overlay {
     }
 
     fn slider_row(&self, s: Slider, name: &'static str, tool: DrawTool, cx: &mut Context<Self>) -> Div {
-        let (v, min, max) = self.panel.slider_value(s, self.editor.settings(tool));
+        let (v, min, max) = self.panel.slider_value(s, tool, self.editor.settings(tool));
         let f = ((v - min) / (max - min)).clamp(0.0, 1.0);
         let value = if s == Slider::Size { format!("{} px", v.round() as i32) } else { format!("{}%", v.round() as i32) };
         let (well, inner) = theme::inset(theme::input_dark(), theme::input_light(), theme::input_bg());
@@ -489,7 +493,7 @@ impl Overlay {
                 div()
                     .absolute()
                     .top(px(0.))
-                    .left(gpui::relative(f))
+                    .left(gpui_kit::relative(f))
                     .ml(px(-5.))
                     .w(px(10.))
                     .h(px(18.))
@@ -506,11 +510,11 @@ impl Overlay {
                     this.begin_panel_drag(Drag::Slider(s), e, cx);
                 }),
             )
-            .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
                 // The wheel nudges the value without pressing anything.
                 let Some(tool) = this.tool() else { return };
                 let dy = f32::from(e.delta.pixel_delta(window.line_height()).y);
-                let (v, _, _) = this.panel.slider_value(s, this.editor.settings(tool));
+                let (v, _, _) = this.panel.slider_value(s, tool, this.editor.settings(tool));
                 set_slider(&mut this.editor, tool, s, v + dy.signum());
                 this.after_panel_edit(cx);
             }));
@@ -706,7 +710,7 @@ impl Overlay {
         for (i, c) in PALETTE.iter().copied().enumerate() {
             let (sw, si) = theme::inset(theme::input_dark(), theme::input_light(), theme::input_bg());
             swatches = swatches.child(
-                div().w(gpui::relative(1.0 / 8.0)).p(px(1.5)).child(
+                div().w(gpui_kit::relative(1.0 / 8.0)).p(px(1.5)).child(
                     sw.id(("swatch", i))
                         .bg(rgb(c))
                         .h(px(16.))
@@ -1015,7 +1019,7 @@ pub fn clamp_to(v: f32, min: f32, max: f32) -> f32 {
 trait PanelStyleExt: Sized {
     fn when_caret(self, on: bool) -> Self;
     fn when_open_style(self, open: bool) -> Self;
-    fn when_bg(self, on: bool, c: gpui::Rgba) -> Self;
+    fn when_bg(self, on: bool, c: gpui_kit::Rgba) -> Self;
 }
 
 impl<E: ParentElement + Styled> PanelStyleExt for E {
@@ -1028,7 +1032,7 @@ impl<E: ParentElement + Styled> PanelStyleExt for E {
         if open { self.bg(theme::accent_dim()) } else { self }
     }
 
-    fn when_bg(self, on: bool, c: gpui::Rgba) -> Self {
+    fn when_bg(self, on: bool, c: gpui_kit::Rgba) -> Self {
         if on { self.bg(c) } else { self }
     }
 }

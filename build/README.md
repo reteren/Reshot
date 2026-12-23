@@ -14,7 +14,7 @@ release.
 
 | Tool | Why | Required |
 |---|---|---|
-| [Rust](https://rustup.rs/) 1.90+ (MSVC) | Building the application | yes |
+| [Rust](https://rustup.rs/) (MSVC; the version is in `rust-toolchain.toml`) | Building the application | yes |
 | [Inno Setup 6.3+](https://jrsoftware.org/isdl.php) | The installer | no: without it you still get the archive |
 
 ## Running it

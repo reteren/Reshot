@@ -51,7 +51,7 @@ MIT, see [LICENSE](LICENSE)
 
 ## building
 
-needs [rust](https://rustup.rs) 1.90+ with the msvc toolchain, on windows 10 (2004+) or 11
+needs [rust](https://rustup.rs) with the msvc toolchain (rustup picks the version from `rust-toolchain.toml`), on windows 10 (2004+) or 11
 
 ```powershell
 cargo run -p reshot                 # run it, it goes to the tray

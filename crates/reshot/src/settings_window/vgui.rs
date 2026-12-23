@@ -7,13 +7,11 @@
 //! them. Callers pad by the CSS padding plus that pixel.
 
 use crate::theme;
-use gpui::prelude::FluentBuilder;
-use gpui::{
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
     Div, ElementId, FontWeight, InteractiveElement, ParentElement, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, px, rgb, svg,
+    StatefulInteractiveElement, Styled, div, px, rgb, svg,
 };
-use std::cell::RefCell;
-use std::collections::HashMap;
 
 /// The face the webview bundled through @fontsource; embedded by `assets::register_fonts`.
 pub const FONT: &str = "Reshot Roboto";
@@ -30,8 +28,8 @@ pub const PARA: f32 = 18.;
 
 /// Pair kerning on, as Chrome laid the webview's text out. gpui hands DirectWrite an
 /// explicit (empty) feature set, which leaves it off.
-pub fn kerning() -> gpui::FontFeatures {
-    gpui::FontFeatures(std::sync::Arc::new(vec![("kern".into(), 1)]))
+pub fn kerning() -> gpui_kit::FontFeatures {
+    gpui_kit::FontFeatures(std::sync::Arc::new(vec![("kern".into(), 1)]))
 }
 
 /// Text in the dialog's light weight.
@@ -41,125 +39,14 @@ pub fn text(size: f32, line: f32) -> Div {
         .font_weight(FontWeight::LIGHT)
         .text_size(px(size))
         .line_height(px(line));
-    el.text_style().get_or_insert_with(Default::default).font_features = Some(kerning());
+    el.text_style().font_features = Some(kerning());
     el
 }
 
-/// A paragraph broken into lines the way Chrome breaks them. gpui's own wrapping differs in
-/// two ways that move words between lines: it counts the space after a line's last word
-/// against the width (browsers let it hang past the edge), and it sums unkerned advances.
-/// So the block is broken here, greedily, measuring each candidate line with the shaper
-/// (kerned), at spaces and after a hyphen inside a word, and shown with explicit breaks.
-///
-/// The width is only known after layout: the first frame wraps natively and reports its box
-/// width; a changed width re-breaks the text and redraws. Results are cached per text, size
-/// and width, so after a tab's first frame this costs a lookup.
+/// A paragraph. It breaks where a browser breaks it: the GPUI fork lets the space after a line's
+/// last word hang past the edge (F19 in its NEMORA.md) and measures the text as it is drawn.
 pub fn wrapped(s: impl Into<SharedString>, size: f32, line: f32) -> Div {
-    let s: SharedString = s.into();
-    let shown = BREAKS.with(|b| b.borrow().get(&(s.clone(), size.to_bits())).map(|(_, l)| l.clone()));
-    let el = text(size, line).relative().min_w_0();
-    let el = match shown {
-        Some(lines) => el.whitespace_nowrap().child(lines),
-        None => el.child(s.clone()),
-    };
-    el.child(
-        canvas(
-            move |bounds, window, cx| {
-                let width = f32::from(bounds.size.width);
-                let key = (s.clone(), size.to_bits());
-                let stale = BREAKS.with(|b| b.borrow().get(&key).is_none_or(|(w, _)| (*w - width).abs() > 0.25));
-                if stale && width > 0.0 {
-                    let lines = break_lines(&s, width, size, window);
-                    BREAKS.with(|b| b.borrow_mut().insert(key, (width, lines)));
-                    // Not `refresh()` here: a refresh asked for while the frame is being drawn
-                    // can be cleared when that frame finishes, leaving the first layout up.
-                    window.defer(cx, |window, _| window.refresh());
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full(),
-    )
-}
-
-type BreakKey = (SharedString, u32);
-thread_local! {
-    static BREAKS: RefCell<HashMap<BreakKey, (f32, SharedString)>> = RefCell::new(HashMap::new());
-}
-
-/// DirectWrite misses a few of the kerning pairs HarfBuzz applies in Chrome, so a line that
-/// carries them measures up to a pixel wider here. Measured against Edge on the dialog's own
-/// lines: the tightest line Chrome kept was 0.39 px over by this measure, the loosest it broke
-/// 0.68 px over.
-const FIT_TOLERANCE: f32 = 0.5;
-
-fn break_lines(s: &str, width: f32, size: f32, window: &Window) -> SharedString {
-    let font = gpui::Font { weight: FontWeight::LIGHT, features: kerning(), ..gpui::font(FONT) };
-    let measure = |line: &str| -> f32 {
-        let run = TextRun {
-            len: line.len(),
-            font: font.clone(),
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        f32::from(window.text_system().shape_line(line.to_string().into(), px(size), &[run], None).width)
-    };
-    // Break opportunities: after a space, after a hyphen between two letters, and between
-    // Chinese or Japanese characters, which are written without spaces.
-    let mut tokens = Vec::new();
-    let mut start = 0;
-    let chars: Vec<(usize, char)> = s.char_indices().collect();
-    for (i, &(at, c)) in chars.iter().enumerate() {
-        let end = at + c.len_utf8();
-        let next = chars.get(i + 1).map(|(_, n)| *n);
-        let next_is_space = next == Some(' ');
-        let hyphen = c == '-'
-            && i > 0
-            && chars[i - 1].1.is_alphabetic()
-            && next.is_some_and(char::is_alphabetic);
-        let ideographic = next.is_some_and(|n| {
-            (is_cjk(c) || is_cjk(n)) && n != ' ' && c != ' ' && !no_line_start(n) && !no_line_end(c)
-        });
-        if (c == ' ' && !next_is_space) || hyphen || ideographic {
-            tokens.push(&s[start..end]);
-            start = end;
-        }
-    }
-    if start < s.len() {
-        tokens.push(&s[start..]);
-    }
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for token in tokens {
-        let candidate = format!("{current}{token}");
-        if current.is_empty() || measure(candidate.trim_end()) <= width + FIT_TOLERANCE {
-            current = candidate;
-        } else {
-            lines.push(current.trim_end().to_string());
-            current = token.to_string();
-        }
-    }
-    lines.push(current.trim_end().to_string());
-    lines.join("
-").into()
-}
-
-/// Han, kana and fullwidth forms: a line may break between any two of them.
-fn is_cjk(c: char) -> bool {
-    matches!(c, '\u{3000}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}')
-}
-
-/// Closing punctuation that must not begin a line (kinsoku).
-fn no_line_start(c: char) -> bool {
-    "、。，．・：；？！ー）」』】〕〉》｝”’…%)]}.,:;!?".contains(c)
-}
-
-/// Opening punctuation that must not end a line.
-fn no_line_end(c: char) -> bool {
-    "（「『【〔〈《｛“‘([{".contains(c)
+    text(size, line).min_w_0().child(s.into())
 }
 
 /// A `<p>`: 12 px on an 18 px line.
@@ -294,7 +181,8 @@ pub fn checkbox(
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.45))
         .child(check_box(&id, checked))
-        .child(text(12., LINE).child(label))
+        // Wraps: some languages need two lines in the narrower column.
+        .child(wrapped(label, 12., LINE).flex_1())
 }
 
 /// `kbd`: an 11 px raised chip.

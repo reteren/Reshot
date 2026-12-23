@@ -9,7 +9,7 @@ for three reasons:
 
 - **One UI technology instead of two.** The overlay was WPF and the settings window a
   WebView2 page in another process; the Half-Life 2 / Source look had to be built twice and
-  kept in step twice. Application windows now use gpui; the small tray menu is owner-drawn Win32.
+  kept in step twice. Application windows now use GPUI; the small tray menu is owner-drawn Win32.
 - **Idle cost.** The resident process is the tray thread and the hotkeys and nothing else:
   about 21 MB of working set and 0% CPU, with no runtime and no UI framework loaded until
   the first press (§7).
@@ -23,7 +23,7 @@ erasers and exports produce the same pixels.
 | Layer | Technology | Why |
 |---|---|---|
 | Language | Rust 2024, MSVC toolchain, x64 | One native executable |
-| Application windows | **gpui** (Zed's UI framework): overlay, toolbar, radial menu, recording HUD, audio-track prompt, settings | GPU-drawn, fully stylable; the VGUI bevels are plain elements |
+| Application windows | **GPUI** (Zed's UI framework) through `gpui-kit`: overlay, toolbar, radial menu, recording HUD, audio-track prompt, settings | GPU-drawn, fully stylable; the VGUI bevels are plain elements. GPUI itself is a fork kept in `third_party`; [third_party/RESHOT.md](third_party/RESHOT.md) says what differs and how to update it |
 | Tray menu | Win32 `TrackPopupMenu`, GDI owner drawing | Opens on the shell thread without initialising gpui; retains the VGUI palette and bevels |
 | Editor canvas | **Skia** through `skia-safe` (prebuilt) | Brushes, alpha, blur, pixelation, arbitrary paths and text, all in one library |
 | Screen capture | **DXGI Desktop Duplication** for snapshots, **Windows.Graphics.Capture** for recording and as the snapshot fallback, through the `windows` crate | See §6: duplication hands back a desktop that never had a cursor in it, WGC has to switch the cursor off to match and that blinks |
@@ -43,7 +43,8 @@ reshot/
 │   │       ├── overlay/     session window, toolbar, tool panels, OCR layer
 │   │       ├── recording/   recording HUD, corner brackets, audio-track prompt
 │   │       ├── settings_window/
-│   │       └── radial.rs    hold-to-open quick menu
+│   │       ├── radial.rs    hold-to-open quick menu
+│   │       └── stand.rs     debug builds: draws, drives and times any window without showing it
 │   ├── reshot-core/         no windows: document, tools, history, selections, editor,
 │   │                        export, settings, hotkeys, session state machine, fonts, log
 │   ├── reshot-capture/      Desktop Duplication + Windows.Graphics.Capture
@@ -51,6 +52,7 @@ reshot/
 │   ├── reshot-ocr/          Windows.Media.Ocr
 │   └── reshot-platform/     tray and hotkeys thread, native tray menu, single instance,
 │                          autostart, clipboard
+├── third_party/             the GPUI fork: core, Windows platform, Direct3D 11 renderer
 ├── build/                   release script and the installer
 └── docs/
 ```
@@ -88,8 +90,26 @@ so moving or editing it does not overwrite drawings underneath. Immutable erasur
 stored relative to each text block and move with it. Raster eraser commands snapshot both
 the affected raster pixels and text state; a text drag records one command on release.
 
+The text being typed is an `editor::text` session over `typing::Typing`: caret, selection, its
+own undo steps and the IME composition, all in `reshot-core` and tested without a window.
+`overlay/text_tool.rs` turns presses and keys into calls on it and draws the frame, the
+corners, the selection and the caret.
+
 Export composition: base, then effects, paint and text, cropped to the union of the selection
 paths, with everything outside those paths transparent.
+
+### What is drawn again
+
+The overlay keeps the edited picture as 256 px tiles on the GPU (`overlay/surface.rs`) and
+draws again only the tiles that an edit reports as changed (`Editor::live_damage`): the pieces
+a stroke gained since the last move, the old and new rim of a dragged shape, the area of an
+undone step. A test (`only_the_reported_areas_change_on_screen`) compares this with a complete
+repaint after every kind of edit, because a change outside the reported area would stay on
+screen as a leftover.
+
+The blurred or pixelated copy of the frame is made on a worker thread as soon as an effect
+tool is picked. Copying and saving hide the overlay first, then compose and encode the picture
+on a worker thread; the overlay comes back only if that fails.
 
 ### Fonts
 
@@ -129,9 +149,8 @@ the tray menu rewrites its items before it next opens, which also makes Windows 
 again. Debug builds take `--lang=<code>` to look at a language without touching the settings
 file the installed copy shares.
 
-Paragraphs in the settings dialog are broken by hand (`vgui::wrapped`), so Chinese and
-Japanese, which have no spaces, get a break opportunity between any two ideographs, except
-before closing and after opening punctuation.
+Paragraphs wrap in GPUI, which also breaks Chinese and Japanese between ideographs and keeps
+closing punctuation off the start of a line.
 
 ### Text recognition
 
@@ -180,8 +199,10 @@ free of creases:
   `a + b (1 − a)`, with a smooth blend between the two rules over the next two windows.
   Pure max left dark diagonal creases at crossings, where both passes give the same alpha.
 
-The stroke is rasterised into a greyscale **coverage bitmap** whose luminance is the
-strength, and a move rewrites only what its pieces touch. Strength scales the whole coverage
+The stroke is rasterised into an 8-bit alpha **coverage bitmap**, and a move rewrites only
+what its pieces touch. It is alpha and not grey because Skia draws an alpha image straight in
+the paint's colour or shader; a grey one needs a colour filter, which switches Skia to its slow
+floating-point pipeline. Strength scales the whole coverage
 once, so the solid part never builds up past it. How the finished coverage is used depends
 on the tool:
 
@@ -226,12 +247,16 @@ on very large strokes.
 - The overlay is one borderless window spanning the whole virtual desktop.
 - The freeze runs **on a worker thread**, not the UI thread: device creation plus the wait
   for the first frame is the bulk of the hotkey-to-overlay time, and holding the UI thread
-  for it froze the app instead of merely delaying it.
+  for it froze the app instead of merely delaying it. All monitors are asked for their frame
+  before the first one is waited for.
 - It starts only once the press is known to be a **tap**. Starting it on key-down instead,
   in parallel with hold detection, is tempting — it saves the user's own key-hold time —
   but opening a capture session takes the cursor off its hardware plane, so every press
   blinks, and a hold pays that plus the GPU cost of capturing a running game for a frame
-  that is then discarded. The key-hold time is the cheaper thing to spend.
+  that is then discarded. The key-hold time is the cheaper thing to spend. The Direct3D
+  device is created on key-down (`ScreenCaptureService::prepare`): a device captures nothing,
+  so nothing blinks. On a 5360x1554 desktop it takes 117 to 143 ms of capture down to 28 ms.
+  A hold for the radial menu frees it again.
 - A monitor that does not deliver a first frame within 1.2 s is a fullscreen game refusing
   capture, and the wait exists only to reach the `CreateForWindow` fallback below.
 - **Elevation is a hard wall.** Reshot runs `asInvoker` (ARCHITECTURE §10: the installer offers
@@ -265,7 +290,14 @@ One input router per session, highest priority first:
 2. Context modifiers for the tool (`Shift`, `Ctrl`).
 3. A selection's handles and frame line, in every mode (`Overlay::frame_hit`), so the area
    can be resized or moved without leaving a drawing tool.
-4. The active tool.
+4. A text's frame and corners, with the Text and Selection tools.
+5. The active tool.
+
+**Frozen cursor** (`reshot-platform/src/cursor_freeze.rs`, `overlay.hideCursorMovement`). The
+system cursor is confined to one pixel with `ClipCursor`, and the overlay draws its own from
+raw mouse input. Windows drops that clip whenever the foreground changes, and any application
+can clear it, while raw input keeps coming: both cursors would then move together. So the clip
+is set again on activation, and every mouse message checks that it still holds.
 
 Session states are a small state machine:
 
@@ -289,15 +321,24 @@ Editing → Recording → Idle
 - Audio: independent WASAPI streams (loopback for system sound, capture for the
   microphone, process loopback for individual applications). Each source is written to its
   **own raw PCM file** during the recording.
+- The video is written to a temporary MP4 in fragments of one second. A plain MP4 has its index
+  at the end and `+faststart` rewrites the whole file on stop, so an ffmpeg that is killed or
+  runs out of time loses the recording; of a fragmented one everything up to the last fragment
+  still plays. The encoder gets 20 s to finish before it is killed.
 - On stop, the chosen tracks are piped to ffmpeg too and encoded to AAC as the final MP4 is
   muxed. The video is already encoded, so picking tracks costs no video quality and little
   time. This is what makes the post-recording track picker honest: nothing is mixed until
   the user picks.
+- Saving runs on a worker thread, so the next capture or recording can start at once; quitting
+  waits for it. If the final mux fails with the tracks, the video is saved without sound; if
+  that fails too, the temporary video is kept in `%TEMP%` and the log names it.
 - The price of not writing our own encoder: about 145 MB of ffmpeg in every artifact, and a
   GPL binary inside an otherwise MIT project. The binary's licence and the source offer are
   shipped in `THIRD-PARTY-NOTICES.md`.
 - The recording indicator is a separate small topmost window, and the corner brackets are a
-  click-through window with a transparent background.
+  click-through window with a transparent background. GPUI's borderless windows keep
+  `WS_CAPTION`, which makes Windows 11 draw a border and a shadow around them, so
+  `win::no_frame` turns both off here and for the radial menu.
 - Stop is the same global hotkey, which the router interprets as Stop while recording.
 
 ## 10. Distribution
@@ -317,6 +358,7 @@ Editing → Recording → Idle
   packager. Verification holds read-only file and parent-directory handles through child
   execution to prevent content replacement or directory renames. Concurrent children may
   share the same verified, pinned executable; after it is released the next launch rehashes it.
+  A recording holds one from its start to its saved file, so the 145 MB are hashed once.
 - There is no code signing (open source, no budget), so SmartScreen will complain at first.
   The README explains it.
 - **Automatic updates** (`crates/reshot/src/updater.rs`, `update.auto`, on by default). A
@@ -327,7 +369,7 @@ Editing → Recording → Idle
   A newer release starts the UI and shows a VGUI panel in the bottom-right corner, above
   the taskbar, unfocused and hidden from capture, until Update or Later. It waits while
   an overlay or a recording is up. **Update** downloads `reshot-<v>-setup.exe` into
-  `%TEMP%eshot-update`, checks it against the SHA-256 digest GitHub reports for the
+  `%TEMP%\reshot-update`, checks it against the SHA-256 digest GitHub reports for the
   asset, and keeps it open with read-only sharing until the installer exits, so the file
   that runs is the file that was checked. The installer then runs with `/SILENT /DIR=<the
   current folder> /CURRENTUSER|/ALLUSERS /RELAUNCH=1`. It closes Reshot through Restart

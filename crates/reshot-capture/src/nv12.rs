@@ -330,7 +330,7 @@ mod tests {
         let (source_width, source_height) = (64u32, 64u32);
         let mut pixels = vec![0u8; source_width as usize * source_height as usize * 4];
         for row in pixels.chunks_exact_mut(source_width as usize * 4) {
-            for pixel in row[16 * 4..48 * 4].chunks_exact_mut(4) {
+            for pixel in row[16 * 4..48 * 4].as_chunks_mut::<4>().0 {
                 pixel.copy_from_slice(&[0, 0, 255, 255]);
             }
         }
@@ -391,7 +391,7 @@ mod tests {
         let d3d = D3d::create()?;
         let (w, h) = (256u32, 128u32);
         let mut pixels = vec![0u8; w as usize * h as usize * 4];
-        for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+        for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             // Left half a mid grey, right half a soft blue, as UI backgrounds are.
             let x = i % w as usize;
             px.copy_from_slice(if x < 128 {

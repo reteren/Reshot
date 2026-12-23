@@ -157,7 +157,9 @@ impl D3d {
         })
     }
 
-    pub fn read_texture(&self, texture: &ID3D11Texture2D) -> Result<(u32, u32, Vec<u8>)> {
+    /// Starts copying the texture to memory the processor can read. The GPU works on it while
+    /// the caller goes on; [`Self::read`] waits for it.
+    pub fn stage(&self, texture: &ID3D11Texture2D) -> Result<Staged> {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe {
             texture.GetDesc(&mut desc);
@@ -165,10 +167,6 @@ impl D3d {
         if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
             bail!("capture surface is not BGRA8: {:?}", desc.Format);
         }
-        let len = (desc.Width as usize)
-            .checked_mul(desc.Height as usize)
-            .and_then(|n| n.checked_mul(4))
-            .context("capture texture too large")?;
         let staging_desc = D3D11_TEXTURE2D_DESC {
             Usage: D3D11_USAGE_STAGING,
             CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
@@ -188,54 +186,85 @@ impl D3d {
                 .CreateTexture2D(&staging_desc, None, Some(&mut staging))
         }
         .context("CreateTexture2D staging")?;
-        let staging = staging.context("staging texture is null")?;
+        let texture_copy = staging.context("staging texture is null")?;
         unsafe {
-            self.context.CopyResource(&staging, texture);
+            self.context.CopyResource(&texture_copy, texture);
+            // Handed to the GPU now, not when `read` maps it.
+            self.context.Flush();
         }
+        Ok(Staged {
+            texture: texture_copy,
+            width: desc.Width,
+            height: desc.Height,
+        })
+    }
+
+    /// The staged picture's `width` by `height` corner, written to `offset` of `destination`.
+    fn read(
+        &self,
+        staged: &Staged,
+        (width, height): (u32, u32),
+        destination: &mut [u8],
+        offset: usize,
+        stride: usize,
+    ) -> Result<()> {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             self.context
-                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .Map(&staged.texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
         }
         .context("Map staging texture")?;
-        let mut pixels = vec![0; len];
         let copied = unsafe {
             copy_rows(
                 mapped.pData.cast(),
                 mapped.RowPitch as usize,
-                &mut pixels,
-                0,
-                desc.Width as usize * 4,
-                desc.Width as usize * 4,
-                desc.Height as usize,
+                destination,
+                offset,
+                stride,
+                width as usize * 4,
+                height as usize,
             )
         };
         unsafe {
-            self.context.Unmap(&staging, 0);
+            self.context.Unmap(&staged.texture, 0);
         }
-        copied?;
-        Ok((desc.Width, desc.Height, pixels))
+        copied
+    }
+
+    pub fn read_texture(&self, texture: &ID3D11Texture2D) -> Result<(u32, u32, Vec<u8>)> {
+        let staged = self.stage(texture)?;
+        let (width, height) = (staged.width, staged.height);
+        let stride = width as usize * 4;
+        let len = stride
+            .checked_mul(height as usize)
+            .context("capture texture too large")?;
+        let mut pixels = vec![0; len];
+        self.read(&staged, (width, height), &mut pixels, 0, stride)?;
+        Ok((width, height, pixels))
+    }
+
+    /// Writes a monitor's staged picture to its place in the frame.
+    pub fn read_into(
+        &self,
+        staged: &Staged,
+        frame: &mut crate::CapturedFrame,
+        monitor: &Monitor,
+    ) -> Result<()> {
+        let width = staged.width.min(monitor.info.width);
+        let height = staged.height.min(monitor.info.height);
+        let x = (monitor.info.left - frame.virtual_left) as usize;
+        let y = (monitor.info.top - frame.virtual_top) as usize;
+        if x + width as usize > frame.width as usize || y + height as usize > frame.height as usize {
+            bail!("monitor exceeds virtual desktop");
+        }
+        let stride = frame.stride;
+        self.read(staged, (width, height), &mut frame.pixels_bgra, y * stride + x * 4, stride)
     }
 }
 
-pub(crate) fn blit(
-    source: &[u8],
-    source_width: u32,
-    source_height: u32,
-    frame: &mut crate::CapturedFrame,
-    monitor: &Monitor,
-) -> Result<()> {
-    let width = source_width.min(monitor.info.width) as usize;
-    let height = source_height.min(monitor.info.height) as usize;
-    let x = (monitor.info.left - frame.virtual_left) as usize;
-    let y = (monitor.info.top - frame.virtual_top) as usize;
-    if x + width > frame.width as usize || y + height > frame.height as usize {
-        bail!("monitor exceeds virtual desktop");
-    }
-    for row in 0..height {
-        let src = row * source_width as usize * 4;
-        let dst = (y + row) * frame.stride + x * 4;
-        frame.pixels_bgra[dst..dst + width * 4].copy_from_slice(&source[src..src + width * 4]);
-    }
-    Ok(())
+/// A picture on its way from the GPU, see [`D3d::stage`].
+pub(crate) struct Staged {
+    texture: ID3D11Texture2D,
+    pub width: u32,
+    pub height: u32,
 }

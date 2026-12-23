@@ -27,7 +27,7 @@ use windows::core::{IInspectable, Interface, factory};
 
 use crate::{
     CapturedFrame, CapturedMonitor,
-    native::{D3d, Monitor, blit},
+    native::{D3d, Monitor, Staged},
     nv12::{Crop, Nv12Converter},
 };
 
@@ -415,35 +415,41 @@ fn stream_worker(
     Ok(())
 }
 
-pub(crate) fn snapshot(monitors: &[Monitor]) -> Result<CapturedFrame> {
+pub(crate) fn snapshot(d3d: &D3d, monitors: &[Monitor]) -> Result<CapturedFrame> {
     if !GraphicsCaptureSession::IsSupported()? {
         bail!("Windows.Graphics.Capture is unsupported");
     }
     request_borderless_access();
-    let mut output = CapturedFrame::empty(monitors)?;
     let foreground = unsafe { GetForegroundWindow() };
-    let d3d = D3d::create()?;
-    for monitor in monitors {
-        let captured =
-            create_item_monitor(monitor.handle).and_then(|item| capture_one(&d3d, item, false));
-        let (width, height, pixels) = match captured {
-            Ok(frame) => frame,
+    // Every monitor's session is started before the first one is waited for.
+    let started: Vec<_> = monitors
+        .iter()
+        .map(|m| create_item_monitor(m.handle).and_then(|item| Session::new(d3d, item, false)))
+        .collect();
+    let mut staged = Vec::with_capacity(monitors.len());
+    for (monitor, session) in monitors.iter().zip(started) {
+        let picture = match session.and_then(|(session, wake)| first_frame(d3d, &session, &wake)) {
+            Ok(picture) => picture,
             Err(error) => {
                 log::warn!(
                     "monitor WGC failed at ({},{}): {error:#}; trying foreground window",
                     monitor.info.left,
                     monitor.info.top
                 );
-                capture_foreground(&d3d, foreground, monitor)
+                capture_foreground(d3d, foreground, monitor)
                     .with_context(|| format!("monitor capture failed: {error:#}"))?
             }
         };
-        blit(&pixels, width, height, &mut output, monitor)?;
+        staged.push(picture);
+    }
+    let mut output = CapturedFrame::empty(monitors)?;
+    for (monitor, picture) in monitors.iter().zip(&staged) {
+        d3d.read_into(picture, &mut output, monitor)?;
     }
     Ok(output)
 }
 
-fn capture_foreground(d3d: &D3d, hwnd: HWND, monitor: &Monitor) -> Result<(u32, u32, Vec<u8>)> {
+fn capture_foreground(d3d: &D3d, hwnd: HWND, monitor: &Monitor) -> Result<Staged> {
     if hwnd.0.is_null() {
         bail!("no foreground window");
     }
@@ -454,11 +460,11 @@ fn capture_foreground(d3d: &D3d, hwnd: HWND, monitor: &Monitor) -> Result<(u32, 
     if overlap_w < monitor.info.width as i32 / 2 || overlap_h < monitor.info.height as i32 / 2 {
         bail!("foreground window does not cover this monitor");
     }
-    capture_one(d3d, create_item_window(hwnd)?, false)
+    let (session, wake) = Session::new(d3d, create_item_window(hwnd)?, false)?;
+    first_frame(d3d, &session, &wake)
 }
 
-fn capture_one(d3d: &D3d, item: GraphicsCaptureItem, cursor: bool) -> Result<(u32, u32, Vec<u8>)> {
-    let (session, wake) = Session::new(d3d, item, cursor)?;
+fn first_frame(d3d: &D3d, session: &Session, wake: &Receiver<()>) -> Result<Staged> {
     let deadline = Instant::now() + FIRST_FRAME_TIMEOUT;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -466,7 +472,7 @@ fn capture_one(d3d: &D3d, item: GraphicsCaptureItem, cursor: bool) -> Result<(u3
             bail!("first WGC frame timed out after 1.2 s");
         }
         if let Ok(frame) = session.pool.TryGetNextFrame() {
-            let result = read_frame(d3d, &frame);
+            let result = read_texture(&frame).and_then(|texture| d3d.stage(&texture));
             let _ = frame.Close();
             return result;
         }

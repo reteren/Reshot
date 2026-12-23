@@ -2,7 +2,7 @@
 //! the selection outlines, the polygon being drawn, the resize handles and the OCR word boxes.
 //! All of it is cheap to redraw, so none of it goes through the raster surface.
 
-use gpui::{
+use gpui_kit::{
     BorderStyle, Bounds, Edges, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Point, Rgba, Window, point,
     px, quad, rgba, size,
 };
@@ -24,7 +24,6 @@ pub struct ChromeScene {
     pub handles: Option<Rect>,
     pub handle_size: f32,
     pub ocr_words: Vec<(Rect, bool)>,
-    pub text_bounds: Option<Rect>,
 }
 
 /// The outline of a selection as a closed polyline in frame pixels.
@@ -43,7 +42,7 @@ impl ChromeScene {
 
         // Dim: the whole frame with the selected region cut out (holes from cut-out
         // selections stay dim). While a polygon is being drawn the whole screen stays dim.
-        let mut dim = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::default().with_fill_rule(FillRule::EvenOdd)));
+        let mut dim = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule: FillRule::EvenOdd }));
         dim.move_to(at(point(px(0.), px(0.))));
         dim.line_to(at(point(w, px(0.))));
         dim.line_to(at(point(w, h)));
@@ -100,14 +99,6 @@ impl ChromeScene {
             ));
         }
 
-        if let Some(text) = self.text_bounds {
-            let r = text.with_outset((4.0, 4.0));
-            let points = [SkPoint::new(r.left, r.top), SkPoint::new(r.right, r.top),
-                SkPoint::new(r.right, r.bottom), SkPoint::new(r.left, r.bottom)];
-            let mut outline = PathBuilder::stroke(px(1.0)).dash_array(&[px(4.0), px(3.0)]);
-            outline.add_polygon(&points.map(|p| at(self.p(p))), true);
-            if let Ok(path) = outline.build() { window.paint_path(path, accent); }
-        }
         if let Some(sel) = self.handles {
             let s = px(self.handle_size);
             for h in Handle::ALL {
@@ -125,6 +116,7 @@ pub enum VirtualCursorKind {
     Arrow,
     Crosshair,
     IBeam,
+    Move,
     ResizeNS,
     ResizeEW,
     ResizeNWSE,
@@ -173,6 +165,32 @@ pub fn paint_virtual_cursor(at: Point<Pixels>, kind: VirtualCursorKind, window: 
             ];
             let pts: Vec<_> = PTS.iter().map(|&(dx, dy)| point(px(cx + dx), px(cy + dy))).collect();
             let mut outline = PathBuilder::stroke(px(2.4));
+            outline.add_polygon(&pts, true);
+            if let Ok(path) = outline.build() {
+                window.paint_path(path, black);
+            }
+            let mut fill = PathBuilder::fill();
+            fill.add_polygon(&pts, true);
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, white);
+            }
+        }
+        VirtualCursorKind::Move => {
+            // A four-headed arrow, one arm turned round four times.
+            const ARM: [(f32, f32); 6] = [(-1.5, -1.5), (-1.5, -5.5), (-4.0, -5.5), (0.0, -10.0), (4.0, -5.5), (1.5, -5.5)];
+            let mut pts = Vec::with_capacity(24);
+            for turn in 0..4 {
+                for (x, y) in ARM {
+                    let (x, y) = match turn {
+                        0 => (x, y),
+                        1 => (-y, x),
+                        2 => (-x, -y),
+                        _ => (y, -x),
+                    };
+                    pts.push(point(px(cx + x), px(cy + y)));
+                }
+            }
+            let mut outline = PathBuilder::stroke(px(2.2));
             outline.add_polygon(&pts, true);
             if let Ok(path) = outline.build() {
                 window.paint_path(path, black);

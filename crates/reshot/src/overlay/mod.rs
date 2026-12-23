@@ -17,14 +17,17 @@ mod ocr;
 mod panel;
 mod surface;
 mod toolbar;
-mod view;
 mod text_input;
+mod text_tool;
+mod view;
 
 use reshot_core::i18n::{tr, trf};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{
+use gpui_kit::{
     App, AppContext, Context, FocusHandle, Focusable, KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Window, WindowHandle,
 };
@@ -36,7 +39,7 @@ use reshot_core::settings::AppSettings;
 use reshot_core::skia::{Color, IRect, Path, Point as SkPoint, Rect};
 use reshot_platform::win::{self, PxRect};
 
-use crate::{app, winutil};
+use crate::winutil;
 
 pub use panel::PanelState;
 
@@ -157,11 +160,14 @@ pub struct Overlay {
     eyedropper_armed: bool,
     eyedrop: Option<(SkPoint, Color)>,
 
+    caret: text_tool::Caret,
     ocr: ocr::OcrState,
     notice: Option<String>,
     /// True while the window is hidden for a clipboard write: an invisible overlay is then
     /// a legitimate state, not a stuck one.
     pub exporting: bool,
+    /// Another thread is building an effect source.
+    preparing_effect: bool,
     closing: bool,
     /// Shared virtual cursor when `hide_from_capture && hide_cursor_movement` is active.
     pub(super) virtual_cursor: Option<Arc<reshot_platform::cursor_freeze::VirtualCursor>>,
@@ -176,8 +182,13 @@ impl Overlay {
             bottom: frame.virtual_top + frame.height as i32,
         };
         let scale = winutil::primary_scale(cx);
-        let base = export::bitmap_from_bgra(frame.width as i32, frame.height as i32, frame.stride, &frame.pixels_bgra);
+        let (width, height) = (frame.width as i32, frame.height as i32);
         let frame_image = frame_image::render_image(&mut frame);
+        // The editor's own copy is made while the window is, and is there when the window needs it.
+        let pixels = frame_image.clone();
+        let base = std::thread::spawn(move || {
+            export::raster_from_bgra(width, height, width as usize * 4, pixels.as_bytes(0).unwrap_or_default())
+        });
         let origin = (frame.virtual_left, frame.virtual_top);
         let monitors = frame
             .monitors
@@ -192,7 +203,7 @@ impl Overlay {
         reshot_core::fonts::warmup();
         // Decided before the window appears: afterwards the foreground is ours and the answer
         // is always no. Every unlock and input-queue trick exists for the game case alone.
-        let game = win::foreground_is_fullscreen_foreign_window();
+        let game = winutil::over_game();
         if game {
             // After the frame is frozen, so the capture still saw the game.
             win::unlock_input_from_game();
@@ -205,12 +216,12 @@ impl Overlay {
         let options = {
             let mut options = options;
             if std::env::args().any(|arg| arg == "--capture") {
-                options.kind = gpui::WindowKind::Normal;
+                options.kind = gpui_kit::WindowKind::Normal;
             }
             options
         };
         let handle = cx
-            .open_window(options, move |window, cx| {
+            .open_window_sync(options, move |window, cx| {
                 // Apply capture exclusion and cursor policy before the first frame or WM_SETCURSOR
                 // so a hidden overlay never flashes on a screen share or switches to a crosshair.
                 let mut virtual_cursor = None;
@@ -229,9 +240,10 @@ impl Overlay {
                         win::use_outlined_crosshair(h);
                     }
                 }
+                let base = base.join().expect("copying the frame cannot fail").into_bitmap();
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
-                    window.focus(&focus);
+                    window.focus(&focus, cx);
                     let mut overlay = Overlay {
                         focus,
                         frame_image,
@@ -270,13 +282,16 @@ impl Overlay {
                         eyedropping: false,
                         eyedropper_armed: false,
                         eyedrop: None,
+                        caret: Default::default(),
                         ocr: Default::default(),
                         notice: None,
                         exporting: false,
+                        preparing_effect: false,
                         closing: false,
                         virtual_cursor,
                     };
                     overlay.panel.load(overlay.editor.settings(DrawTool::Brush));
+                    overlay.recall_text_style();
                     overlay
                 })
             })
@@ -292,19 +307,30 @@ impl Overlay {
             .ok()?;
         if let Some(h) = hwnd {
             let raw = h.0 as isize;
-            let vc_after = virtual_cursor.clone();
+            let freezes = virtual_cursor.is_some();
+            let won = Rc::new(Cell::new(true));
+            let answer = won.clone();
             winutil::after_update(cx, move || {
                 let h = win::hwnd(raw);
                 win::place_topmost(h, r);
                 // The invasive tier gets its single shot here, over a game only.
                 let won = win::force_foreground(h, game);
-                if let Some(vc) = &vc_after {
-                    vc.reapply_clip();
+                if freezes {
+                    reshot_platform::cursor_freeze::engage(h);
                 }
+                answer.set(won);
                 log::info!("Overlay shown over {}; foreground = {}.", if game { "a game" } else { "desktop" }, if won { "ours" } else { "theirs" });
             });
             if game {
-                winutil::keep_over_game(cx, handle, raw, virtual_cursor);
+                winutil::keep_over_game(cx, handle, raw, freezes);
+            } else {
+                // Tasks of the main thread run in the order they were started: the answer is in.
+                cx.spawn(async move |cx| {
+                    if !won.get() {
+                        cx.update(|cx| winutil::insist_on_foreground(cx, handle, raw, freezes));
+                    }
+                })
+                .detach();
             }
         }
         Some(handle)
@@ -375,9 +401,7 @@ impl Overlay {
         let r = f(self);
         let after = self.editor.live_bounds();
         let dirty = self.editor.take_dirty();
-        self.surface.damage(before);
-        self.surface.damage(after);
-        self.surface.damage(dirty);
+        self.surface.damage([before, after, dirty].into_iter().flatten().chain(self.editor.live_damage()));
         cx.notify();
         r
     }
@@ -391,18 +415,19 @@ impl Overlay {
 
     // ---- Session end ----------------------------------------------------------------------
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close(&mut self, window: &mut Window, _: &mut Context<Self>) {
         if self.closing {
             return;
         }
         self.closing = true;
+        self.remember_text_style();
         if let Some(vc) = &self.virtual_cursor {
             vc.release();
         }
         self.surface.release(window);
         let _ = window.drop_image(self.frame_image.clone());
+        // `app::on_window_closed` hears of every closed window, however it was closed.
         window.remove_window();
-        cx.defer(app::overlay_closed);
     }
 
     /// Debug builds: ends the session as Escape would (`--bench-cycles`).
@@ -451,17 +476,29 @@ impl Overlay {
         self.panel.load(self.editor.settings(tool));
         log::info!("Draw sub-tool → {tool:?}.");
         cx.notify();
-        if tool.is_effect() {
-            // The blurred or pixelated copy of the whole frame takes about 50 ms to build. Built
-            // here, once the switch has been drawn, it is ready before the first stroke instead
-            // of stalling that stroke's first frame.
-            cx.spawn(async move |this, cx| {
-                let _ = this.update(cx, |this, _| {
-                    this.editor.effect_source(tool);
-                });
-            })
-            .detach();
-        }
+        self.prepare_effect(cx);
+    }
+
+    /// Builds the blurred or pixelated copy of the whole frame on another thread, as soon as an
+    /// effect or its strength is picked: it takes tens of milliseconds, which the first frame of
+    /// the first stroke would have to wait for.
+    fn prepare_effect(&mut self, cx: &mut Context<Self>) {
+        let Some(tool) = self.tool().filter(|t| t.is_effect() && !self.preparing_effect) else { return };
+        let Some(job) = self.editor.effect_job(tool) else { return };
+        self.preparing_effect = true;
+        cx.spawn(async move |this, cx| {
+            let made = cx.background_spawn(async move { job.run() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.preparing_effect = false;
+                // A stroke that could not wait has built it meanwhile, or the strength has
+                // moved on and another one is needed.
+                if this.editor.effect_job(tool).is_some() {
+                    this.editor.keep_effect(made);
+                    this.prepare_effect(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn set_shape(&mut self, kind: ShapeKind, cx: &mut Context<Self>) {
@@ -517,6 +554,10 @@ impl Overlay {
             self.polygon_click(p, e.click_count, cx);
             return;
         }
+        // The text being typed or selected lies over everything, its frame included.
+        if self.active_text_down(p, e, window, cx) {
+            return;
+        }
         // Editing a selection (handle → resize, edge → move) beats a new one, and in a
         // drawing tool beats a stroke, so the area can be moved without leaving the tool.
         if let Some(hit) = self.frame_hit(p) {
@@ -528,30 +569,25 @@ impl Overlay {
             cx.notify();
             return;
         }
+        if self.kept_text_down(p, cx) {
+            return;
+        }
         if let Mode::Draw(tool) = self.mode {
             if !self.has_selection() {
                 return; // drawing only works inside a selection (SPEC §3)
             }
+            if tool == DrawTool::Text {
+                return self.empty_text_down(p, window, cx);
+            }
             let clip = self.clip();
             self.with_live(cx, |this| match tool {
                 DrawTool::Brush => this.editor.begin_brush(p, clip),
-                DrawTool::Text => {
-                    if e.click_count >= 2 && this.editor.edit_text_at(p) {
-                        this.panel.load(this.editor.settings(DrawTool::Text));
-                    } else if !this.editor.begin_text_drag(p) {
-                        this.editor.begin_text(p, clip);
-                    }
-                },
                 t if t.is_region() => this.editor.begin_region(t, p, e.modifiers.control, clip),
                 t => this.editor.begin_shape(t, p, clip),
             });
-            if tool == DrawTool::Text {
-                window.focus(&self.focus);
-            }
             return;
         }
-
-        if self.with_live(cx, |this| this.editor.begin_text_drag(p)) { return; }
+        self.editor.deselect_text();
 
         // Empty space: with Ctrl, keep the current selection as another region.
         self.sel.commit_active(e.modifiers.control);
@@ -611,6 +647,7 @@ impl Overlay {
     fn on_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         let p = self.to_frame(e.position);
         if self.editor.is_dragging_text() {
+            self.cursor = Some(p);
             self.with_live(cx, |this| this.editor.extend(p));
             return;
         }
@@ -689,6 +726,7 @@ impl Overlay {
         if self.editor.is_drawing() {
             self.flush_pending(cx);
             self.with_live(cx, |this| this.editor.end_gesture());
+            self.text_click(cx);
             return;
         }
         if self.drag == Drag::None {
@@ -779,33 +817,13 @@ impl Overlay {
             return;
         }
 
-        if ctrl && matches!(key, "z" | "y") {
+        if ctrl && !k.modifiers.alt && matches!(key, "z" | "y") {
             if key == "y" || k.modifiers.shift { self.redo(cx); } else { self.undo(cx); }
             return;
         }
 
-        // Typing: editing keys go to the text; Esc commits and keeps it.
         if self.editor.is_typing() {
-            match key {
-                "escape" => self.with_live(cx, |this| this.editor.commit_text()),
-                "enter" => self.with_live(cx, |this| this.editor.type_newline()),
-                "backspace" => self.with_live(cx, |this| this.editor.backspace()),
-                "v" if ctrl => {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        self.with_live(cx, |this| this.editor.replace_native_text(None, &text, false));
-                    }
-                }
-                _ if !ctrl => {
-                    if let Some(ch) = k.key_char.clone().filter(|c| !c.is_empty()) {
-                        self.with_live(cx, |this| this.editor.type_str(&ch));
-                    }
-                }
-                _ => {}
-            }
-            // Physical character keys were handled above. Suppress their WM_CHAR echo;
-            // native Unicode/IME packets bypass KeyDown and use EntityInputHandler instead.
-            cx.stop_propagation();
-            return;
+            return self.typing_key(e, window, cx);
         }
 
         // OCR mode owns copy, select-all and exit.
@@ -822,6 +840,10 @@ impl Overlay {
         }
 
         if !ctrl && !k.modifiers.alt && self.adjust_key_down(key, cx) {
+            return;
+        }
+
+        if !ctrl && self.nudge_key(key, k.modifiers.shift, cx) {
             return;
         }
 
@@ -851,6 +873,8 @@ impl Overlay {
                     cx.notify();
                 } else if self.polygon.is_some() {
                     self.polygon = None;
+                    cx.notify();
+                } else if self.editor.deselect_text() {
                     cx.notify();
                 } else {
                     self.close(window, cx);
@@ -962,44 +986,58 @@ impl Overlay {
             let s = self.editor.settings(DrawTool::Text).clone();
             self.with_live(cx, |this| this.editor.restyle_text(&s));
         }
+        self.prepare_effect(cx);
         cx.notify();
     }
 
     // ---- Export ------------------------------------------------------------------------------
 
-    fn export_raster(&mut self) -> Option<Raster> {
+    fn export_raster(&mut self, area: IRect) -> Raster {
         self.editor.commit_text();
-        let (w, h) = (self.editor.width(), self.editor.height());
-        let union = self.sel.pixel_union(w, h)?;
         let clip = self.sel.clip_path();
-        let bmp = export::crop_masked(self.editor.base(), self.editor.document(), union, clip.as_ref());
-        Some(Raster::from_bitmap(&bmp))
+        export::crop_masked(self.editor.base(), self.editor.document(), area, clip.as_ref())
+    }
+
+    /// Takes the overlay off the screen while the result is made and handed over, so that it
+    /// appears to close at once. [`Self::return_with`] brings it back if that fails.
+    fn step_aside(&mut self, window: &Window, cx: &App) {
+        self.exporting = true;
+        if let Some(vc) = &self.virtual_cursor {
+            vc.release();
+        }
+        self.show_window(false, window, cx);
+    }
+
+    fn return_with(&mut self, notice: String, window: &Window, cx: &mut Context<Self>) {
+        self.exporting = false;
+        self.notice = Some(notice);
+        self.show_window(true, window, cx);
+        cx.notify();
+    }
+
+    fn show_window(&self, visible: bool, window: &Window, cx: &App) {
+        if let Some(raw) = winutil::hwnd(window).map(|h| h.0 as isize) {
+            winutil::after_update(cx, move || win::show(win::hwnd(raw), visible));
+        }
     }
 
     pub(crate) fn export(&mut self, kind: ExportKind, window: &mut Window, cx: &mut Context<Self>) {
         log::info!("Export requested: {kind:?}; shape={:?}.", self.sel.active.as_ref().map(|s| s.kind));
         self.notice = None;
-        let Some(raster) = self.export_raster() else {
+        let Some(area) = self.sel.pixel_union(self.editor.width(), self.editor.height()).filter(|_| !self.exporting) else {
             log::warn!("Export: no valid selection to export.");
             return;
         };
         match kind {
             ExportKind::Copy => {
-                // Hidden while the clipboard is written so the editor appears to close
-                // instantly; the selection comes back with a reason if the copy fails.
-                self.exporting = true;
-                if let Some(vc) = &self.virtual_cursor {
-                    vc.release();
-                }
-                let hwnd = winutil::hwnd(window).map(|h| h.0 as isize);
-                if let Some(raw) = hwnd {
-                    winutil::after_update(cx, move || win::show(win::hwnd(raw), false));
-                }
+                self.step_aside(window, cx);
                 cx.spawn_in(window, async move |this, cx| {
+                    // On the turn after the window has gone: a whole desktop takes a moment.
+                    let Ok(raster) = this.update(cx, |this, _| this.export_raster(area)) else { return };
                     let result = cx
                         .background_spawn(async move {
-                            let bitmap = raster.to_bitmap();
-                            let png = export::encode(&bitmap, ImageFormat::Png, 100)?;
+                            let bitmap = raster.into_bitmap();
+                            let png = export::encode_quickly(&bitmap)?;
                             let bgra = export::to_unpremul_bgra(&bitmap);
                             Some(reshot_platform::clipboard::set_image(&reshot_platform::clipboard::ClipboardImage {
                                 width: bitmap.width() as u32,
@@ -1010,79 +1048,66 @@ impl Overlay {
                         })
                         .await;
                     let _ = this.update_in(cx, |this, window, cx| {
-                        this.exporting = false;
                         let holder = match result {
                             Some(Ok(())) => return this.close(window, cx),
                             Some(Err(busy)) => busy.holder,
                             None => None,
                         };
-                        this.notice = Some(match holder {
+                        log::warn!("Export: copy failed; selection remains open.");
+                        let notice = match holder {
                             Some(h) => trf(
                                 "Clipboard is held by {app} — copy failed. Ctrl+S saves to a file instead, Esc cancels.",
                                 &[("app", &h)],
                             ),
                             None => tr("Clipboard is busy — copy failed. Ctrl+S saves to a file instead, Esc cancels.").into(),
-                        });
-                        log::warn!("Export: copy failed; selection remains open.");
-                        if let Some(raw) = hwnd {
-                            winutil::after_update(cx, move || win::show(win::hwnd(raw), true));
-                        }
-                        cx.notify();
+                        };
+                        this.return_with(notice, window, cx);
                     });
                 })
                 .detach();
             }
             ExportKind::Save => {
                 let settings = self.settings.clone();
+                let raster = self.export_raster(area);
                 self.close(window, cx);
                 cx.background_spawn(async move {
-                    if let Err(e) = crate::export::save(&raster.to_bitmap(), &settings) {
+                    if let Err(e) = crate::export::save(&raster.into_bitmap(), &settings) {
                         log::error!("Export: save failed: {e:#}");
                     }
                 })
                 .detach();
             }
             ExportKind::Lens => {
-                // Hidden first: the overlay is topmost over every monitor and would cover the
-                // browser. It comes back with a reason if the browser cannot be opened.
-                self.exporting = true;
-                if let Some(vc) = &self.virtual_cursor {
-                    vc.release();
-                }
-                let hwnd = winutil::hwnd(window).map(|h| h.0 as isize);
-                if let Some(raw) = hwnd {
-                    winutil::after_update(cx, move || win::show(win::hwnd(raw), false));
-                }
+                // The overlay is topmost over every monitor and would cover the browser.
+                self.step_aside(window, cx);
                 cx.spawn_in(window, async move |this, cx| {
+                    let Ok(raster) = this.update(cx, |this, _| this.export_raster(area)) else { return };
                     let result = cx
                         .background_spawn(async move {
-                            let bitmap = export::fit_within(&raster.to_bitmap(), crate::lens::MAX_SIDE);
+                            let bitmap = export::fit_within(&raster.into_bitmap(), crate::lens::MAX_SIDE);
                             let png = export::encode(&bitmap, ImageFormat::Png, 100)
                                 .ok_or_else(|| anyhow::anyhow!("the image could not be encoded"))?;
                             crate::lens::search(&png)
                         })
                         .await;
                     let _ = this.update_in(cx, |this, window, cx| {
-                        this.exporting = false;
                         let Err(e) = result else { return this.close(window, cx) };
                         log::error!("Export: Google Lens failed: {e:#}");
-                        this.notice = Some(trf("Google Lens could not be opened: {error}", &[("error", &e.to_string())]));
-                        if let Some(raw) = hwnd {
-                            winutil::after_update(cx, move || win::show(win::hwnd(raw), true));
-                        }
-                        cx.notify();
+                        let notice = trf("Google Lens could not be opened: {error}", &[("error", &e.to_string())]);
+                        this.return_with(notice, window, cx);
                     });
                 })
                 .detach();
             }
             ExportKind::SaveAs => {
                 let settings = self.settings.clone();
+                let raster = self.export_raster(area);
                 let parent = winutil::hwnd(window).map(|h| h.0 as isize);
                 cx.spawn_in(window, async move |this, cx| {
                     let Some(path) = crate::export::ask_save_path(&settings, parent).await else { return };
                     let quality = settings.format.quality;
                     let saved = cx
-                        .background_spawn(async move { crate::export::write(&raster.to_bitmap(), &path, quality) })
+                        .background_spawn(async move { crate::export::write(&raster.into_bitmap(), &path, quality) })
                         .await;
                     let _ = this.update_in(cx, |this, window, cx| match saved {
                         Ok(()) => this.close(window, cx),

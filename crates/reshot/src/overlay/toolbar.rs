@@ -5,7 +5,7 @@
 use reshot_core::i18n::tr;
 use std::time::{Duration, Instant};
 
-use gpui::{
+use gpui_kit::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
@@ -161,7 +161,7 @@ fn shape_icon(k: ShapeKind) -> (&'static str, f32, f32, &'static str) {
 fn icon(path: &'static str, w: f32, h: f32) -> AnyElement {
     if path.is_empty() {
         // The Text tab is a bold "T", not an icon.
-        return div().text_size(px(17.)).font_weight(gpui::FontWeight::BOLD).text_color(theme::text()).mt(px(-2.)).child("T").into_any_element();
+        return div().text_size(px(17.)).font_weight(gpui_kit::FontWeight::BOLD).text_color(theme::text()).mt(px(-2.)).child("T").into_any_element();
     }
     svg().path(path).w(px(w)).h(px(h)).text_color(theme::text()).into_any_element()
 }
@@ -508,7 +508,7 @@ impl Overlay {
                         c.then(|| svg().path("icons/tick.svg").size(px(8.)).text_color(theme::text())),
                     ))
                 })))
-                .child(div().text_size(px(12.)).font_weight(gpui::FontWeight::LIGHT).text_color(theme::text()).child(text))
+                .child(div().text_size(px(12.)).font_weight(gpui_kit::FontWeight::LIGHT).text_color(theme::text()).child(text))
         };
         let sep = || {
             div()

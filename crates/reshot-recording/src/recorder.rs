@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -14,9 +14,10 @@ use reshot_capture::{RecordingMonitorStream, RecordingPixelFormat, ScreenCapture
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 
 use crate::{
-    AudioCaptureMixer, AudioSources, Mp4Muxer, Mp4VideoEncoder,
+    AudioCaptureMixer, AudioSources, Ffmpeg, Mp4Muxer, Mp4VideoEncoder,
     audio::{CHANNELS, SAMPLE_RATE},
-    encoder::{remove_file, temp_path},
+    encoder::{has_content, remove_file, temp_path},
+    ffmpeg::VerifiedExecutable,
 };
 
 const AUDIO_MAX_CHUNK_FRAMES: usize = 4800;
@@ -105,6 +106,8 @@ pub struct VideoRecorder {
     worker_terminated: bool,
     finished: bool,
     cleanup_owned_by_reaper: bool,
+    /// Held from the first launch to the last, see [`Ffmpeg::pin`].
+    ffmpeg: Option<Arc<VerifiedExecutable>>,
     pub cooperative_timeout: Duration,
     pub drain_timeout: Duration,
     pub reaper_timeout: Duration,
@@ -125,7 +128,15 @@ impl VideoRecorder {
         shape_mask: Option<Vec<u8>>,
         mask_stride: usize,
     ) -> Result<Self> {
-        Self::new_with_writer(
+        // Checked and tried out while the screen capture and the sound start: the encoder then
+        // finds the answer there. The area is almost always recorded at its own size, made even.
+        let (even_width, even_height) = ((rect_width & !1).max(2), (rect_height & !1).max(2));
+        let ffmpeg = thread::spawn(move || {
+            let pin = Ffmpeg::pin();
+            let _ = Ffmpeg::select_h264_encoder(even_width, even_height);
+            pin
+        });
+        let mut recorder = Self::new_with_writer(
             capture,
             rect_left,
             rect_top,
@@ -143,7 +154,9 @@ impl VideoRecorder {
                 )?) as Box<dyn FrameWriter>)
             }),
             TimerPeriod::raise(),
-        )
+        )?;
+        recorder.ffmpeg = ffmpeg.join().ok().and_then(Result::ok);
+        Ok(recorder)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -256,7 +269,10 @@ impl VideoRecorder {
             worker_terminated: false,
             finished: false,
             cleanup_owned_by_reaper: false,
-            cooperative_timeout: Duration::from_secs(1),
+            ffmpeg: None,
+            // Generous: it runs out for a hung ffmpeg only, and nobody waits for it on screen.
+            // Cut off after a second, a busy one took a finished recording with it.
+            cooperative_timeout: Duration::from_secs(20),
             drain_timeout: Duration::from_secs(5),
             reaper_timeout: Duration::from_secs(15),
         })
@@ -275,7 +291,7 @@ impl VideoRecorder {
     }
 
     /// Stop capture and finalize temporary video and PCM. A hung writer is interrupted by
-    /// killing its ffmpeg child, so the GUI never waits indefinitely on a full pipe.
+    /// killing its ffmpeg child, so nothing waits indefinitely on a full pipe.
     pub fn stop(&mut self) -> bool {
         if self.stopped {
             return self.worker_terminated;
@@ -373,7 +389,9 @@ impl VideoRecorder {
         }));
     }
 
-    /// Choose audio tracks after stopping. Failed mux retains the silent video if possible.
+    /// Choose audio tracks after stopping. If they cannot be added, the silent video is saved; if
+    /// nothing can be written (a full or missing disk), the temporary video stays where it is
+    /// and the error says where.
     pub fn finish(&mut self, keep_system: bool, keep_mic: bool) -> Result<bool> {
         if self.finished {
             return Ok(self.path.is_file());
@@ -388,13 +406,22 @@ impl VideoRecorder {
         .into_iter()
         .flatten()
         .collect();
-        let mut ok = Mp4Muxer::mux(&self.temp_video, &tracks, &self.path)?;
-        if !ok {
-            // Keep at least the silent take if AAC/mux failed.
-            ok = fs::copy(&self.temp_video, &self.path).is_ok_and(|size| size > 0);
+        let mux = |tracks: &[PathBuf]| {
+            Mp4Muxer::mux(&self.temp_video, tracks, &self.path).unwrap_or_else(|error| {
+                log::error!("ffmpeg mux: {error:#}");
+                false
+            })
+        };
+        let ok = mux(&tracks) || (!tracks.is_empty() && mux(&[]));
+        self.finished = true;
+        self.ffmpeg = None;
+        if !ok && has_content(&self.temp_video) {
+            for path in [&self.system_pcm, &self.mic_pcm].into_iter().flatten() {
+                remove_file(path);
+            }
+            bail!("{} could not be written; the video is kept in {}", self.path.display(), self.temp_video.display());
         }
         self.cleanup_temps();
-        self.finished = true;
         Ok(ok)
     }
 
@@ -608,9 +635,9 @@ pub fn apply_mask(
             .enumerate()
         {
             let mask_row = &mask[y * mask_stride..y * mask_stride + row_width];
-            for (pixel, &selected) in row.chunks_exact_mut(4).zip(mask_row) {
+            for (pixel, &selected) in row.as_chunks_mut::<4>().0.iter_mut().zip(mask_row) {
                 if selected < 128 {
-                    pixel.copy_from_slice(&[0, 0, 0, 255]);
+                    *pixel = [0, 0, 0, 255];
                 }
             }
         }
@@ -1016,7 +1043,7 @@ mod tests {
         )?;
         thread::sleep(Duration::from_secs(2));
         assert!(recorder.finish(false, false)?);
-        assert!(fs::metadata(&output)?.len() > 0);
+        assert!(std::fs::metadata(&output)?.len() > 0);
         remove_file(&output);
         Ok(())
     }

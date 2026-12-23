@@ -18,10 +18,9 @@
 //!   `a + b * (1 - a)`; between one and three windows the two rules blend smoothly, so a tight V
 //!   shows no seam. Pure max over the whole path left dark diagonal creases at crossings.
 //!
-//! The coverage is an opaque greyscale bitmap whose luminance is the strength, placed somewhere
-//! in the frame and grown as the stroke needs.
+//! The coverage is a mask of the whole frame, see [`document::new_mask`].
 
-use skia_safe::{Bitmap, Contains, IRect, Point, Rect};
+use skia_safe::{Bitmap, IRect, Point, Rect};
 
 use crate::document;
 
@@ -42,8 +41,6 @@ const MAX_TURN_PER_PIECE: f32 = 3.0 * std::f32::consts::PI / 180.0;
 /// blur or eraser lag behind the pointer. Pieces this short all lie inside the disc that
 /// covers the turn, so the curve still reads as round.
 const MIN_PIECE_OF_RADIUS: f32 = 0.08;
-/// Extra room the coverage grows by, so a stroke reallocates a handful of times, not per move.
-const MARGIN: i32 = 128;
 
 /// The solid core of a disc: `radius * hardness`, but never closer than one pixel to the rim,
 /// so even a fully hard brush keeps an anti-aliased edge.
@@ -117,16 +114,18 @@ pub fn smooth_samples(p0: Point, p1: Point, p2: Point, p3: Point, min_piece: f32
     out
 }
 
-/// Per-pixel stroke state over `at`, row-major.
+/// Per-pixel stroke state over the whole frame, row-major. All zeros is "never touched", so the
+/// allocator hands it out untouched and only the pages under the stroke ever take memory; the
+/// planes grew with the stroke once, and copying them stalled long strokes.
 #[derive(Default)]
 struct Planes {
     /// Shown alpha (0..255), before the stroke's strength.
     value: Vec<u8>,
     /// Alpha of the earlier passes over the pixel.
     base: Vec<u8>,
-    /// Max alpha of the current pass over the pixel.
+    /// Max alpha of the current pass over the pixel; 0 = the stroke was never here.
     pass: Vec<u8>,
-    /// Path length at which the stroke last touched the pixel; -inf = never.
+    /// Path length at which the stroke last touched the pixel, if it did.
     position: Vec<f32>,
     /// 0 = the current pass merges with the base by max, 255 = composites over it.
     blend: Vec<u8>,
@@ -138,7 +137,7 @@ impl Planes {
             value: vec![0; len],
             base: vec![0; len],
             pass: vec![0; len],
-            position: vec![f32::NEG_INFINITY; len],
+            position: vec![0.0; len],
             blend: vec![0; len],
         }
     }
@@ -172,8 +171,6 @@ pub struct SoftStroke {
     min_piece: f32,
     /// Strength (0..1) the shown value is scaled by in the bitmap, as a lookup table.
     scale: [u8; 256],
-    /// Where the coverage sits in the frame; empty until the first piece.
-    at: IRect,
     planes: Planes,
     bitmap: Bitmap,
     /// The last two or three pointer points the curve still needs.
@@ -200,9 +197,8 @@ impl SoftStroke {
             min_step: (radius * MIN_INPUT_STEP_OF_RADIUS).max(MIN_INPUT_STEP),
             min_piece: radius * MIN_PIECE_OF_RADIUS,
             scale: std::array::from_fn(|v| (v as f32 * strength).round() as u8),
-            at: IRect::new_empty(),
-            planes: Planes::default(),
-            bitmap: Bitmap::new(),
+            planes: Planes::new(frame.0.max(0) as usize * frame.1.max(0) as usize),
+            bitmap: document::new_mask(frame.0, frame.1),
             inputs: vec![p],
             length: 0.0,
             tail: None,
@@ -282,10 +278,9 @@ impl SoftStroke {
         join(damage, self.draw_tail())
     }
 
-    /// Where the coverage sits and its pixels: an opaque greyscale bitmap, luminance =
-    /// strength.
+    /// The area the stroke covers so far, and its strengths over the whole frame.
     pub fn coverage(&self) -> Option<(IRect, &Bitmap)> {
-        (!self.at.is_empty()).then_some((self.at, &self.bitmap))
+        self.drawn.map(|at| (at, &self.bitmap))
     }
 
     /// Frame area the stroke has touched so far.
@@ -316,7 +311,6 @@ impl SoftStroke {
             (bounds.bottom + pad).ceil() as i32,
         );
         let rect = IRect::intersect(&rect, &self.frame)?;
-        self.reserve(rect);
         let mut planes = Planes::new((rect.width() * rect.height()) as usize);
         let w = rect.width() as usize;
         for y in rect.top..rect.bottom {
@@ -359,50 +353,18 @@ impl SoftStroke {
         damage
     }
 
-    /// Row-major index of a frame pixel inside the coverage.
+    /// Row-major index of a frame pixel.
     fn index(&self, x: i32, y: i32) -> usize {
-        (y - self.at.top) as usize * self.at.width() as usize + (x - self.at.left) as usize
-    }
-
-    /// Grows the coverage, with a margin, until it holds `need`.
-    fn reserve(&mut self, need: IRect) {
-        if !self.at.is_empty() && self.at.contains(need) {
-            return;
-        }
-        let grown = if self.at.is_empty() { need } else { IRect::join(&self.at, &need) };
-        let grown = IRect::from_ltrb(grown.left - MARGIN, grown.top - MARGIN, grown.right + MARGIN, grown.bottom + MARGIN);
-        let grown = IRect::intersect(&grown, &self.frame).unwrap_or(need);
-        let w = grown.width() as usize;
-        let mut planes = Planes::new(w * grown.height() as usize);
-        let mut bitmap = document::new_bitmap(grown.width(), grown.height());
-        bitmap.erase_color(skia_safe::Color::BLACK);
-        if !self.at.is_empty() {
-            let (old_w, old_rb, new_rb) = (self.at.width() as usize, self.bitmap.row_bytes(), bitmap.row_bytes());
-            let dx = (self.at.left - grown.left) as usize;
-            let old_px = document::pixels(&self.bitmap);
-            let new_px = document::pixels_mut(&mut bitmap);
-            for row in 0..self.at.height() as usize {
-                let y = row + (self.at.top - grown.top) as usize;
-                planes.copy_from(&self.planes, row * old_w, y * w + dx, old_w);
-                new_px[y * new_rb + dx * 4..][..old_w * 4].copy_from_slice(&old_px[row * old_rb..][..old_w * 4]);
-            }
-        }
-        self.at = grown;
-        self.planes = planes;
-        self.bitmap = bitmap;
+        y as usize * self.frame.width() as usize + x as usize
     }
 
     /// Rewrites the bitmap from the shown values over `rect`.
     fn refresh_bitmap(&mut self, rect: IRect) {
-        let (w, rb) = (self.at.width() as usize, self.bitmap.row_bytes());
-        let (left, top) = (self.at.left, self.at.top);
+        let (w, rb) = (self.frame.width() as usize, self.bitmap.row_bytes());
         let px = document::pixels_mut(&mut self.bitmap);
-        for y in rect.top..rect.bottom {
-            let row = (y - top) as usize;
-            for x in rect.left..rect.right {
-                let col = (x - left) as usize;
-                let v = self.scale[self.planes.value[row * w + col] as usize];
-                px[row * rb + col * 4..][..3].fill(v);
+        for row in rect.top as usize..rect.bottom as usize {
+            for col in rect.left as usize..rect.right as usize {
+                px[row * rb + col] = self.scale[self.planes.value[row * w + col] as usize];
             }
         }
     }
@@ -417,7 +379,6 @@ impl SoftStroke {
             (a.y.max(b.y) + r + 1.0).ceil() as i32,
         );
         let need = IRect::intersect(&need, &self.frame)?;
-        self.reserve(need);
 
         let core = core_radius(r, self.hardness);
         let edge = (r - core).max(1e-6);
@@ -425,14 +386,13 @@ impl SoftStroke {
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let length_sq = dx * dx + dy * dy;
         let window = self.pass_window;
-        let (w, rb) = (self.at.width() as usize, self.bitmap.row_bytes());
-        let (left, top) = (self.at.left, self.at.top);
+        let (w, rb) = (self.frame.width() as usize, self.bitmap.row_bytes());
         let scale = self.scale;
         let Planes { value, base, pass, position, blend } = &mut self.planes;
         let px = document::pixels_mut(&mut self.bitmap);
         for y in need.top..need.bottom {
             let py = y as f32 + 0.5 - a.y;
-            let row = (y - top) as usize;
+            let row = y as usize;
             for x in need.left..need.right {
                 let qx = x as f32 + 0.5 - a.x;
                 // Distance to the segment: project onto it and clamp to its end points.
@@ -452,10 +412,10 @@ impl SoftStroke {
                     }
                     v
                 };
-                let col = (x - left) as usize;
+                let col = x as usize;
                 let i = row * w + col;
                 let at = l0 + t * (l1 - l0);
-                let gap = at - position[i];
+                let gap = if pass[i] == 0 { f32::INFINITY } else { at - position[i] };
                 if gap > window {
                     // A new pass over this pixel: what is shown becomes the base.
                     let ramp = ((gap - window) / (window * 2.0)).min(1.0);
@@ -472,8 +432,7 @@ impl SoftStroke {
                 let shown = (below.max(current) * (1.0 - weight) + over * weight).round() as u8;
                 if shown > value[i] {
                     value[i] = shown;
-                    // Greyscale: blue, green and red carry the strength; alpha stays opaque.
-                    px[row * rb + col * 4..][..3].fill(scale[shown as usize]);
+                    px[row * rb + col] = scale[shown as usize];
                 }
             }
         }
@@ -499,8 +458,8 @@ mod tests {
     use super::*;
 
     fn value(s: &SoftStroke, x: i32, y: i32) -> u8 {
-        let (at, b) = s.coverage().unwrap();
-        document::pixels(b)[(y - at.top) as usize * b.row_bytes() + (x - at.left) as usize * 4 + 2]
+        let (_, b) = s.coverage().unwrap();
+        document::pixels(b)[y as usize * b.row_bytes() + x as usize]
     }
 
     fn line(frame: (i32, i32), points: &[(f32, f32)], radius: f32, hardness: f32, strength: f32) -> SoftStroke {
@@ -631,9 +590,9 @@ mod tests {
         for chunk in points.chunks(7) {
             batched.add_all(chunk);
         }
-        // The buffers may be reserved a little differently; the strokes in them may not differ.
-        let common = IRect::intersect(&one.coverage().unwrap().0, &batched.coverage().unwrap().0).unwrap();
-        assert!(common.width() > 500);
+        let common = one.coverage().unwrap().0;
+        assert_eq!(common, batched.coverage().unwrap().0);
+        assert!(common.width() > 400);
         for y in common.top..common.bottom {
             for x in common.left..common.right {
                 assert_eq!(value(&one, x, y), value(&batched, x, y), "at {x},{y}");

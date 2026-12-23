@@ -23,12 +23,12 @@ fn main() -> Result<()> {
     let mut bgra = Vec::with_capacity(info.width as usize * info.height as usize * 4);
     match info.color_type {
         png::ColorType::Rgba => {
-            for pixel in source.chunks_exact(4) {
+            for pixel in source.as_chunks::<4>().0 {
                 bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
             }
         }
         png::ColorType::Rgb => {
-            for pixel in source.chunks_exact(3) {
+            for pixel in source.as_chunks::<3>().0 {
                 bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
             }
         }
@@ -38,7 +38,7 @@ fn main() -> Result<()> {
             }
         }
         png::ColorType::GrayscaleAlpha => {
-            for pixel in source.chunks_exact(2) {
+            for pixel in source.as_chunks::<2>().0 {
                 bgra.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
             }
         }

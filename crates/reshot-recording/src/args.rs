@@ -2,6 +2,19 @@
 
 use reshot_capture::RecordingPixelFormat;
 
+/// Writes the MP4 a second at a time, each piece complete in itself. A plain MP4 can be read
+/// only once its index is there, at the very end, and `faststart` then rewrites the whole file:
+/// seconds for a long recording, all of it lost if ffmpeg dies before it is done.
+const FRAGMENTED: &str = "-movflags +delay_moov+default_base_moof -frag_duration 1000000";
+
+/// Marks the frames as BT.709. The `-color_*` options say the same, but ffmpeg takes these tags
+/// from the frames, and raw ones have none: primaries and transfer ended up unknown in the file.
+macro_rules! tagged {
+    () => {
+        "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+    };
+}
+
 pub struct FfmpegArgs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +107,7 @@ impl FfmpegArgs {
         )
     }
 
+    /// The live encode, into a temporary file that [`Self::mux`] turns into the final one.
     #[allow(clippy::too_many_arguments)]
     pub fn video_with_format(
         width: u32,
@@ -108,10 +122,10 @@ impl FfmpegArgs {
         let (input_format, conversion, encoder_format) = match format {
             RecordingPixelFormat::Bgra => (
                 "bgra",
-                " -vf scale=out_color_matrix=bt709:out_range=tv",
+                concat!(" -vf scale=out_color_matrix=bt709:out_range=tv,", tagged!()),
                 "yuv420p",
             ),
-            RecordingPixelFormat::Nv12 => ("nv12", "", "nv12"),
+            RecordingPixelFormat::Nv12 => ("nv12", concat!(" -vf ", tagged!()), "nv12"),
         };
         let x264_color = if encoder == "libx264" {
             " -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv"
@@ -119,7 +133,7 @@ impl FfmpegArgs {
             ""
         };
         format!(
-            "-hide_banner -loglevel error -y -f rawvideo -pixel_format {input_format} -video_size {width}x{height} -framerate {fps} -i - -an -c:v {encoder}{}{x264_color} -b:v {bitrate}{conversion} -pix_fmt {encoder_format} -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +faststart \"{output_path}\"",
+            "-hide_banner -loglevel error -y -f rawvideo -pixel_format {input_format} -video_size {width}x{height} -framerate {fps} -i - -an -c:v {encoder}{}{x264_color} -b:v {bitrate}{conversion} -pix_fmt {encoder_format} -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv {FRAGMENTED} \"{output_path}\"",
             Self::tuning(tuning),
         )
     }
@@ -208,7 +222,7 @@ mod tests {
                 r"C:\Videos\recording.mp4",
                 NONE
             ),
-            r#"-hide_banner -loglevel error -y -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 60 -i - -an -c:v libx264 -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv -b:v 8000000 -vf scale=out_color_matrix=bt709:out_range=tv -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +faststart "C:\Videos\recording.mp4""#
+            r#"-hide_banner -loglevel error -y -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 60 -i - -an -c:v libx264 -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv -b:v 8000000 -vf scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +delay_moov+default_base_moof -frag_duration 1000000 "C:\Videos\recording.mp4""#
         );
     }
 
@@ -227,7 +241,7 @@ mod tests {
         assert!(args.contains("-pixel_format nv12"));
         assert!(args.contains("-pix_fmt nv12"));
         assert!(args.contains("-b:v 8000000"));
-        assert!(!args.contains("-vf scale"));
+        assert!(!args.contains("scale="));
         assert!(
             args.contains("-x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv")
         );
@@ -394,7 +408,7 @@ mod tests {
                 r"C:\Videos\recording.mp4",
                 FfmpegArgs::default_tuning("libx264")
             ),
-            r#"-hide_banner -loglevel error -y -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 60 -i - -an -c:v libx264 -preset veryfast -tune zerolatency -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv -b:v 8000000 -vf scale=out_color_matrix=bt709:out_range=tv -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +faststart "C:\Videos\recording.mp4""#
+            r#"-hide_banner -loglevel error -y -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 60 -i - -an -c:v libx264 -preset veryfast -tune zerolatency -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv -b:v 8000000 -vf scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +delay_moov+default_base_moof -frag_duration 1000000 "C:\Videos\recording.mp4""#
         );
         let mf = FfmpegArgs::video(
             2560,

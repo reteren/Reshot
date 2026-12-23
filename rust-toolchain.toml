@@ -1,0 +1,5 @@
+# gpui 0.3.0 (third_party/gpui) needs a newer compiler than 1.96.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy"]
+profile = "minimal"

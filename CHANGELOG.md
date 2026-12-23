@@ -3,6 +3,54 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A text can be moved by any part of it at any time, also while it is being typed, and resized
+  by its corners. The arrow keys move a selected text by 1 px, with Shift by 10 px.
+- Editing a text works as in any text field: a caret that goes where you click, selection with
+  the mouse and Shift, word steps with Ctrl, cut, copy and paste, undo within the text. A
+  double-click selects a word, a triple click everything.
+- The last text style is used again in the next capture while Reshot runs.
+- Lists in the settings scroll smoothly, and the middle mouse button scrolls them too.
+
+### Changed
+
+- Text size is the height of the letters in pixels, 24 by default. Clicking away from a text
+  finishes it; the next click starts another.
+- Copy, Save and Google Lens hide the overlay at once and finish in the background. The overlay
+  returns with its edits only if that fails.
+- A recording is saved in the background too, so the next capture need not wait for it.
+- Drawing on large desktops is faster. At 4480x1440 a frame of a long brush stroke takes 0.9 ms
+  instead of 6.4 ms, a blur stroke 1.0 instead of 4.1, erasing 0.9 instead of 3.8 and the
+  eyedropper 1.0 instead of 6.8.
+- The screen freezes sooner: the graphics device is prepared while the hotkey is still down,
+  which takes the capture of a 5360x1554 desktop from about 130 ms to 28 ms.
+- Settings ▸ Overlay ▸ Screen sharing has one short line of explanation per option.
+- The windows are built on GPUI Kit with a fork of GPUI kept in `third_party`. A window that
+  shows nothing new no longer draws frames. Building Reshot needs Rust 1.100.1.
+
+### Fixed
+
+- Long recordings could be lost on stop. The encoder had one second to finish before it was
+  killed, while it rewrote the whole file to move its index to the front. The video is now
+  written in fragments that play whatever happens, and the encoder has 20 seconds. If the sound
+  cannot be added the video is saved without it, and if that fails too it is kept in `%TEMP%`.
+- With "Hide cursor movement from other applications" on, the real cursor could move together
+  with the drawn one. Windows drops the lock on the cursor when the foreground changes; it is
+  now checked on every mouse message and set again.
+- Recordings carry the complete BT.709 colour tags. Primaries and transfer were left unknown, so a
+  player could show slightly different colours.
+- The settings window can be dragged by the whole strip above the tabs, not only by the line of
+  its title.
+- A Windows border and shadow no longer appear around the recorded area.
+- Closing the overlay with Alt+F4 left the hotkey dead until Reshot was restarted.
+- A file name template without the time overwrote the previous screenshot or recording. A taken
+  name now gets a number.
+- A capture that fails because the graphics device was lost is tried again with a new one.
+- With no windows open, the desktop was taken for a fullscreen game.
+
 ## [1.4.5] - Unreleased (test build)
 
 ### Added

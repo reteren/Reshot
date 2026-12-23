@@ -3,18 +3,22 @@
 //! overlay feeds it points in frame pixels and draws what it reports.
 
 use std::collections::HashMap;
-use std::ops::Range;
 
 use skia_safe::{
-    Bitmap, BlendMode, Color, FilterMode, IRect, Image, MipmapMode, Paint, Path, Point, Rect, SamplingOptions,
+    Bitmap, BlendMode, Color, FilterMode, IRect, Image, MipmapMode, Paint, Path, Point, Rect, RoundOut, SamplingOptions,
     TileMode, image_filters,
 };
 
 use crate::document::{self, CaptureDocument, Layer};
-use crate::history::{LayerRegionCommand, TextCommand, UndoHistory};
+use crate::history::{LayerRegionCommand, UndoHistory};
 use crate::text::TextAnnotation;
 use crate::soft::SoftStroke;
 use crate::tools::{BrushSettings, VectorKind, VectorObject};
+use crate::typing::Typing;
+
+mod text;
+pub use text::TextHit;
+use text::{Coalesce, TextDrag};
 
 /// Every drawing sub-tool (SPEC §5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,7 +124,8 @@ pub fn default_tool_settings() -> HashMap<ToolKey, BrushSettings> {
         (ToolKey::Brush, ink(5.0)),
         (ToolKey::Shapes, ink(5.0)),
         (ToolKey::Lines, ink(5.0)),
-        (ToolKey::Text, ink(5.0)),
+        // A text's thickness is the size of its letters.
+        (ToolKey::Text, ink(24.0)),
         (
             ToolKey::Eraser,
             BrushSettings {
@@ -148,8 +153,51 @@ pub fn default_tool_settings() -> HashMap<ToolKey, BrushSettings> {
     ])
 }
 
+/// What an effect source was built for: pixelation's block size, or the blur's sigma in 64ths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectKey {
+    Blocks(i32),
+    Blur(i32),
+}
+
+/// See [`Editor::effect_job`].
+pub struct EffectJob {
+    key: EffectKey,
+    base: Image,
+}
+
+impl EffectJob {
+    pub fn run(self) -> (EffectKey, Image) {
+        let (w, h) = (self.base.width(), self.base.height());
+        let mut out = document::new_bitmap(w, h);
+        match self.key {
+            EffectKey::Blocks(size) => {
+                let scaled = |from: &Image, to: &mut Bitmap, filter, mipmap| {
+                    let area = Rect::from_wh(to.width() as f32, to.height() as f32);
+                    let sampling = SamplingOptions::new(filter, mipmap);
+                    document::with_canvas(to, |c| {
+                        c.draw_image_rect_with_sampling_options(from, None, area, sampling, &Paint::default());
+                    });
+                };
+                let mut small = document::new_bitmap(w / size, h / size);
+                scaled(&self.base, &mut small, FilterMode::Linear, MipmapMode::Linear);
+                scaled(&document::into_image(small), &mut out, FilterMode::Nearest, MipmapMode::None);
+            }
+            EffectKey::Blur(sigma) => {
+                let sigma = sigma as f32 / 64.0;
+                document::with_canvas(&mut out, |c| {
+                    let mut p = Paint::default();
+                    p.set_image_filter(image_filters::blur((sigma, sigma), None, None, None));
+                    c.draw_image(&self.base, (0, 0), Some(&p));
+                });
+            }
+        }
+        (self.key, document::into_image(out))
+    }
+}
+
 /// Coverage placed in the frame: where it sits, and its pixels as an image.
-type PlacedCoverage = (IRect, Image);
+type PlacedCoverage = ((i32, i32), Image);
 
 /// A soft stroke in progress (brush, effect or eraser), or a Ctrl-dragged rect.
 struct RegionGesture {
@@ -158,24 +206,12 @@ struct RegionGesture {
     rect_mode: bool,
     rect: Rect,
     clip: Option<Path>,
-    /// Bumped by every new point, so the per-frame cache below knows when it is stale.
-    generation: u64,
     /// The soft stroke (not for a Ctrl-rect), built a piece at a time with the brush's
     /// hardness (see [`soft`]). A move adds only its own pieces instead of redoing the whole
     /// stroke, and the commit uses exactly what the preview showed.
     stroke: Option<SoftStroke>,
     /// What the latest point changed on screen.
-    damage: Option<IRect>,
-    /// What every tile of one frame shares: the rect's area and the coverage image at
-    /// `generation`.
-    frame: Option<(u64, Option<Path>, Option<PlacedCoverage>)>,
-}
-
-struct TextDrag {
-    id: u64,
-    pointer: Point,
-    origin: Point,
-    before: Vec<TextAnnotation>,
+    damage: Vec<IRect>,
 }
 
 struct TextEdit {
@@ -185,23 +221,21 @@ struct TextEdit {
 
 pub struct Editor {
     doc: CaptureDocument,
+    /// Never changes, so images of it share its pixels.
     base: Bitmap,
     history: UndoHistory<CaptureDocument>,
     pub tool_settings: HashMap<ToolKey, BrushSettings>,
-    blur_cache: Option<(f32, Bitmap, Image)>,
-    pixel_cache: Option<(i32, Bitmap, Image)>,
-    /// The layers as images, at `raster_revision`. Moving text does not invalidate them.
-    /// A mutable bitmap's `as_image` copies all of it,
-    /// and the overlay paints tile by tile: per tile, per frame, that was 25 MB per layer.
-    layer_images: (u64, [Option<Image>; 3]),
-    raster_revision: u64,
+    /// The whole frame blurred and pixelated, each at the strength it was last needed at.
+    blur_cache: Option<(EffectKey, Image)>,
+    pixel_cache: Option<(EffectKey, Image)>,
     shape: Option<(VectorObject, Point)>,
     shape_clip: Option<Path>,
-    text: Option<VectorObject>,
-    text_clip: Option<Path>,
-    text_marked: Option<Range<usize>>,
+    typing: Option<Typing>,
+    /// The kept text that is open for typing, if it is not a new one.
     text_edit: Option<TextEdit>,
     text_drag: Option<TextDrag>,
+    text_click: Option<Point>,
+    coalesce: Option<Coalesce>,
     selected_text: Option<u64>,
     next_text_id: u64,
     region: Option<RegionGesture>,
@@ -216,7 +250,8 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(base: Bitmap) -> Self {
+    pub fn new(mut base: Bitmap) -> Self {
+        base.set_immutable();
         let doc = CaptureDocument::new(base.width(), base.height());
         Self {
             doc,
@@ -225,15 +260,13 @@ impl Editor {
             tool_settings: default_tool_settings(),
             blur_cache: None,
             pixel_cache: None,
-            layer_images: (u64::MAX, [None, None, None]),
-            raster_revision: 0,
             shape: None,
             shape_clip: None,
-            text: None,
-            text_clip: None,
-            text_marked: None,
+            typing: None,
             text_edit: None,
             text_drag: None,
+            text_click: None,
+            coalesce: None,
             selected_text: None,
             next_text_id: 0,
             region: None,
@@ -305,33 +338,45 @@ impl Editor {
         op: impl FnOnce(&mut CaptureDocument),
     ) {
         let cmd = LayerRegionCommand::record(&mut self.doc, layer, region, op);
+        self.coalesce = None;
         self.history.push(cmd);
-        self.raster_revision += 1;
         self.touched(region);
     }
 
     // ---- Undo ----------------------------------------------------------------------
 
     pub fn undo(&mut self) -> bool {
-        self.commit_text();
         self.finish_gesture();
-        let ok = self.history.undo(&mut self.doc);
-        if ok {
-            self.raster_revision += 1;
-            self.touched(IRect::from_wh(self.width(), self.height()));
+        if self.typing.as_mut().is_some_and(Typing::undo) {
+            return true;
         }
+        self.commit_text();
+        self.coalesce = None;
+        let area = self.history.undo_area();
+        let ok = self.history.undo(&mut self.doc);
+        self.restored(ok, area);
         ok
     }
 
     pub fn redo(&mut self) -> bool {
-        self.commit_text();
         self.finish_gesture();
-        let ok = self.history.redo(&mut self.doc);
-        if ok {
-            self.raster_revision += 1;
-            self.touched(IRect::from_wh(self.width(), self.height()));
+        if self.typing.as_mut().is_some_and(Typing::redo) {
+            return true;
         }
+        self.commit_text();
+        self.coalesce = None;
+        let area = self.history.redo_area();
+        let ok = self.history.redo(&mut self.doc);
+        self.restored(ok, area);
         ok
+    }
+
+    /// A step was taken back or made again: only its own area is painted anew.
+    fn restored(&mut self, ok: bool, area: Option<Rect>) {
+        let whole = Rect::from_wh(self.width() as f32, self.height() as f32);
+        if ok && let Some(region) = self.to_region(area.unwrap_or(whole)) {
+            self.touched(region);
+        }
     }
 
     // ---- Brush -----------------------------------------------------------------------
@@ -341,35 +386,24 @@ impl Editor {
     }
 
     pub fn extend(&mut self, p: Point) {
-        if let Some(drag) = &self.text_drag {
-            let (id, origin, pointer) = (drag.id, drag.origin, drag.pointer);
-            let size = (self.width() as f32, self.height() as f32);
-            if let Some(text) = self.doc.texts.iter_mut().find(|text| text.id == id) {
-                let bounds = text.bounds();
-                let mut area = Rect::from_wh(size.0, size.1);
-                if let Some(clip) = &text.clip { area.intersect(clip.bounds()); }
-                let x = (origin.x + p.x - pointer.x).clamp(area.left, (area.right - bounds.width()).max(area.left));
-                let y = (origin.y + p.y - pointer.y).clamp(area.top, (area.bottom - bounds.height()).max(area.top));
-                text.object.p1 = Point::new(x, y);
-                let dirty = Rect::join2(bounds, text.bounds());
-                if let Some(region) = self.to_region(dirty.with_outset((3.0, 3.0))) { self.touched(region); }
-            }
-            return;
+        if self.text_drag.is_some() {
+            return self.drag_text(p);
         }
         if let Some((v, start)) = &mut self.shape {
             update_shape(v, *start, p);
         }
         if let Some(r) = self.region.as_mut() {
-            r.generation += 1;
             if r.rect_mode {
+                let before = r.rect;
                 r.rect = Rect::from_ltrb(
                     r.start.x.min(p.x),
                     r.start.y.min(p.y),
                     r.start.x.max(p.x),
                     r.start.y.max(p.y),
                 );
+                r.damage = rims(before, r.rect);
             } else {
-                r.damage = r.stroke.as_mut().and_then(|s| s.add(p));
+                r.damage = r.stroke.as_mut().and_then(|s| s.add(p)).into_iter().collect();
             }
         }
     }
@@ -382,8 +416,7 @@ impl Editor {
             && !r.rect_mode
             && let Some(stroke) = r.stroke.as_mut()
         {
-            r.generation += 1;
-            r.damage = stroke.add_all(points);
+            r.damage = stroke.add_all(points).into_iter().collect();
             return;
         }
         self.extend(last);
@@ -439,182 +472,6 @@ impl Editor {
         self.apply_region_op(Layer::Paint, region, |d| d.commit_vector(v, clip));
     }
 
-    pub fn begin_text(&mut self, p: Point, clip: Option<Path>) {
-        self.commit_text();
-        self.text_marked = None;
-        self.selected_text = None;
-        let s = self.settings(DrawTool::Text);
-        let mut t = VectorObject {
-            kind: VectorKind::Text,
-            p1: p,
-            color: s.color,
-            opacity: s.opacity,
-            font_size: (s.thickness * 5.0).max(16.0),
-            font_family: s.font_family.clone(),
-            ..Default::default()
-        };
-        // p1 is the line's top-left; the click is where the first line's middle goes, so the
-        // text sits on the cursor rather than below it.
-        t.p1.y -= t.line_height() / 2.0;
-        self.text = Some(t);
-        self.text_clip = clip;
-    }
-
-    pub fn text_editing(&self) -> Option<&VectorObject> {
-        self.text.as_ref()
-    }
-
-    pub fn hit_text(&self, point: Point) -> Option<u64> {
-        self.doc.texts.iter().rev().find(|text| text.contains(point)).map(|text| text.id)
-    }
-
-    pub fn selected_text_bounds(&self) -> Option<Rect> {
-        if let Some(text) = &self.text { return Some(text.compute_bounds()); }
-        self.doc.texts.iter().find(|text| Some(text.id) == self.selected_text).map(|text| text.bounds())
-    }
-
-    pub fn begin_text_drag(&mut self, point: Point) -> bool {
-        self.commit_text();
-        self.end_text_drag();
-        let Some(id) = self.hit_text(point) else { self.selected_text = None; return false };
-        let origin = self.doc.texts.iter().find(|text| text.id == id).unwrap().object.p1;
-        self.selected_text = Some(id);
-        self.text_drag = Some(TextDrag { id, pointer: point, origin, before: self.doc.texts.clone() });
-        true
-    }
-
-    pub fn is_dragging_text(&self) -> bool { self.text_drag.is_some() }
-
-    fn end_text_drag(&mut self) {
-        if let Some(drag) = self.text_drag.take()
-            && self.doc.texts.iter().any(|text| text.id == drag.id && text.object.p1 != drag.origin)
-        {
-            self.history.push(TextCommand { before: drag.before, after: self.doc.texts.clone() });
-        }
-    }
-
-    /// A double click reopens the retained annotation instead of placing another on top.
-    pub fn edit_text_at(&mut self, point: Point) -> bool {
-        self.commit_text();
-        let Some(id) = self.hit_text(point) else { return false };
-        let index = self.doc.texts.iter().position(|text| text.id == id).unwrap();
-        let before = self.doc.texts.clone();
-        let text = self.doc.texts.remove(index);
-        self.selected_text = Some(id);
-        self.text_clip = text.clip;
-        let settings = self.settings_mut(DrawTool::Text);
-        settings.color = text.object.color;
-        settings.opacity = text.object.opacity;
-        settings.thickness = text.object.font_size / 5.0;
-        settings.font_family = text.object.font_family.clone();
-        self.text = Some(text.object);
-        self.text_edit = Some(TextEdit { index, before });
-        if let Some(region) = self.live_bounds() { self.touched(region); }
-        true
-    }
-
-    pub fn delete_selected_text(&mut self) -> bool {
-        self.commit_text();
-        let Some(id) = self.selected_text.take() else { return false };
-        let Some(index) = self.doc.texts.iter().position(|text| text.id == id) else { return false };
-        let before = self.doc.texts.clone();
-        let bounds = self.doc.texts.remove(index).bounds();
-        self.history.push(TextCommand { before, after: self.doc.texts.clone() });
-        if let Some(region) = self.to_region(bounds.with_outset((3.0, 3.0))) { self.touched(region); }
-        true
-    }
-
-    pub fn is_typing(&self) -> bool {
-        self.text.is_some()
-    }
-
-    pub fn marked_text_range(&self) -> Option<Range<usize>> { self.text_marked.clone() }
-    pub fn unmark_text(&mut self) { self.text_marked = None; }
-
-    pub fn text_for_range_utf16(&self, range: Range<usize>) -> Option<(String, Range<usize>)> {
-        let text = &self.text.as_ref()?.text;
-        let bytes = utf16_byte_range(text, range);
-        let start = text[..bytes.start].encode_utf16().count();
-        let end = start + text[bytes.clone()].encode_utf16().count();
-        Some((text[bytes].to_owned(), start..end))
-    }
-
-    /// Native Windows text input (including VK_PACKET and IME) uses UTF-16 offsets and
-    /// replaces composition text rather than appending each intermediate candidate.
-    pub fn replace_native_text(&mut self, range: Option<Range<usize>>, value: &str, marked: bool) {
-        let previous_mark = self.text_marked.take();
-        let Some(text) = self.text.as_mut() else { return };
-        let end = text.text.encode_utf16().count();
-        let range = range.or(previous_mark).unwrap_or(end..end);
-        let bytes = utf16_byte_range(&text.text, range);
-        let start = text.text[..bytes.start].encode_utf16().count();
-        let value: String = value.replace("\r\n", "\n").replace('\r', "\n")
-            .chars().filter(|c| !c.is_control() || *c == '\n').collect();
-        text.text.replace_range(bytes, &value);
-        if marked && !value.is_empty() {
-            self.text_marked = Some(start..start + value.encode_utf16().count());
-        }
-    }
-
-    pub fn type_str(&mut self, s: &str) {
-        if let Some(t) = &mut self.text {
-            t.text.extend(s.chars().filter(|c| !c.is_control()));
-        }
-    }
-
-    pub fn type_newline(&mut self) {
-        if let Some(t) = &mut self.text {
-            t.text.push('\n');
-        }
-    }
-
-    pub fn backspace(&mut self) {
-        if let Some(t) = &mut self.text {
-            t.text.pop();
-        }
-    }
-
-    /// Re-typesets the text under the caret after its tool's settings changed: seeing the
-    /// sentence change family or colour is why the picker sits in the panel.
-    pub fn restyle_text(&mut self, s: &BrushSettings) {
-        if let Some(t) = &mut self.text {
-            t.color = s.color;
-            t.opacity = s.opacity;
-            t.font_size = (s.thickness * 5.0).max(16.0);
-            t.font_family = s.font_family.clone();
-        }
-    }
-
-    /// Esc, click-away or tool switch keeps text as a movable annotation.
-    pub fn commit_text(&mut self) {
-        self.text_marked = None;
-        let Some(t) = self.text.take() else { return };
-        let clip = self.text_clip.take();
-        let bounds = t.compute_bounds();
-        let before;
-        if let Some(edit) = self.text_edit.take() {
-            before = edit.before;
-            let original = &before[edit.index];
-            self.doc.texts = before.clone();
-            if t == original.object {
-                if let Some(region) = self.to_region(bounds.with_outset((3.0, 3.0))) { self.touched(region); }
-                return;
-            }
-            if t.text.is_empty() { self.doc.texts.remove(edit.index); }
-            else { self.doc.texts[edit.index] = TextAnnotation::new(original.id, t, clip); }
-        } else {
-            if t.text.is_empty() { return; }
-            before = self.doc.texts.clone();
-            let id = self.next_text_id;
-            self.next_text_id += 1;
-            self.selected_text = Some(id);
-            self.doc.texts.push(TextAnnotation::new(id, t, clip));
-        }
-        self.doc.has_paint = true;
-        self.history.push(TextCommand { before, after: self.doc.texts.clone() });
-        if let Some(region) = self.to_region(bounds.with_outset((3.0, 3.0))) { self.touched(region); }
-    }
-
     // ---- Effects and erasers --------------------------------------------------------------
 
     pub fn begin_region(&mut self, tool: DrawTool, p: Point, rect_mode: bool, clip: Option<Path>) {
@@ -623,17 +480,15 @@ impl Editor {
             let (radius, hardness, strength) = self.stroke_profile(tool);
             SoftStroke::new((self.width(), self.height()), p, radius, hardness, strength)
         });
-        let damage = stroke.as_ref().and_then(|s| s.drawn());
+        let damage = stroke.as_ref().and_then(|s| s.drawn()).into_iter().collect();
         self.region = Some(RegionGesture {
             tool,
             start: p,
             rect_mode,
             rect: Rect::from_xywh(p.x, p.y, 0.0, 0.0),
             clip,
-            generation: 0,
             stroke,
             damage,
-            frame: None,
         });
     }
 
@@ -649,106 +504,53 @@ impl Editor {
         (radius, s.hardness.clamp(0.0, 1.0), strength)
     }
 
-    /// The live gesture's rect area (Ctrl-rect only) and coverage image, built once per change
-    /// and shared by every tile the overlay repaints for it.
-    fn live_frame(&mut self) -> Option<(DrawTool, Option<Path>, Option<PlacedCoverage>)> {
-        let r = self.region.as_ref()?;
-        if r.frame.as_ref().is_none_or(|(g, _, _)| *g != r.generation) {
-            let (area, cov) = if r.rect_mode {
-                let area = Path::rect(r.rect, None);
-                let cov = if r.tool.is_eraser() {
-                    self.to_region(r.rect).map(|at| (at, self.stroke_coverage(r, at).as_image()))
-                } else {
-                    None
-                };
-                (Some(area), cov)
-            } else {
-                (None, r.stroke.as_ref().and_then(|s| s.coverage()).map(|(at, b)| (at, b.as_image())))
-            };
-            let generation = r.generation;
-            self.region.as_mut().expect("checked above").frame = Some((generation, area, cov));
+    /// The gesture's coverage within `area`. An effect dragged as a rectangle needs none. The
+    /// eraser's opacity is in it; the brush's is not, it goes on with the colour.
+    fn coverage(&self, r: &RegionGesture, area: IRect) -> Option<PlacedCoverage> {
+        if !r.rect_mode {
+            let (at, coverage) = r.stroke.as_ref()?.coverage()?;
+            let (image, at) = document::patch(coverage, IRect::intersect(&at, &area)?)?;
+            return Some((at, image));
         }
-        let r = self.region.as_ref()?;
-        let (_, area, cov) = r.frame.as_ref()?;
-        Some((r.tool, area.clone(), cov.clone()))
+        let area = IRect::intersect(&self.to_region(r.rect)?, &area).filter(|_| r.tool.is_eraser())?;
+        let mut mask = document::new_mask(area.width(), area.height());
+        document::with_canvas(&mut mask, |c| {
+            c.translate((-area.left as f32, -area.top as f32));
+            c.draw_rect(r.rect, &document::tint_paint(Color::BLACK, self.settings(r.tool).opacity));
+        });
+        Some(((area.left, area.top), document::into_image(mask)))
     }
 
-    /// The document layers as images, rebuilt only after the document changed.
-    fn layer_images(&mut self) -> [Option<Image>; 3] {
-        if self.layer_images.0 != self.raster_revision {
-            let image = |l| self.doc.layer(l).map(Bitmap::as_image);
-            let images = [image(Layer::Paint), image(Layer::Effects), image(Layer::Absolute)];
-            self.layer_images = (self.raster_revision, images);
+    /// The whole frame blurred or pixelated at the tool's strength, made once per strength.
+    pub fn effect_source(&mut self, tool: DrawTool) -> Image {
+        if let Some(job) = self.effect_job(tool) {
+            self.keep_effect(job.run());
         }
-        self.layer_images.1.clone()
+        let cache = if tool == DrawTool::Pixelize { &self.pixel_cache } else { &self.blur_cache };
+        cache.as_ref().expect("just built").1.clone()
     }
 
-    /// The effect source for blur or pixelize at the tool's strength. Built from the base
-    /// frame and cached until the strength changes.
-    pub fn effect_source(&mut self, tool: DrawTool) -> &Bitmap {
+    /// The work of building [`Self::effect_source`], if that is still to be done. It takes tens
+    /// of milliseconds on a large desktop, so it can run on another thread; give its result to
+    /// [`Self::keep_effect`].
+    pub fn effect_job(&self, tool: DrawTool) -> Option<EffectJob> {
         let strength = self.settings(tool).opacity.clamp(0.0, 1.0);
-        let (w, h) = (self.width(), self.height());
-        if tool == DrawTool::Pixelize {
+        let (key, cache) = if tool == DrawTool::Pixelize {
             // Higher strength → bigger blocks.
-            let factor = ((3.0 + strength * 11.25).round() as i32).max(2);
-            if self.pixel_cache.as_ref().is_none_or(|(f, _, _)| *f != factor) {
-                let (sw, sh) = ((w / factor).max(1), (h / factor).max(1));
-                let image = self.base.as_image();
-                let mut small = document::new_bitmap(sw, sh);
-                document::with_canvas(&mut small, |c| {
-                    c.draw_image_rect_with_sampling_options(
-                        &image,
-                        None,
-                        Rect::from_wh(sw as f32, sh as f32),
-                        SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear),
-                        &Paint::default(),
-                    );
-                });
-                let small_image = small.as_image();
-                let mut big = document::new_bitmap(w, h);
-                document::with_canvas(&mut big, |c| {
-                    c.draw_image_rect_with_sampling_options(
-                        &small_image,
-                        None,
-                        Rect::from_wh(w as f32, h as f32),
-                        SamplingOptions::new(FilterMode::Nearest, MipmapMode::None),
-                        &Paint::default(),
-                    );
-                });
-                let image = big.as_image();
-                self.pixel_cache = Some((factor, big, image));
-            }
-            return &self.pixel_cache.as_ref().expect("just built").1;
-        }
-        // Higher strength → bigger sigma.
-        let sigma = (strength * 10.9375).max(1.0);
-        if self
-            .blur_cache
-            .as_ref()
-            .is_none_or(|(s, _, _)| (s - sigma).abs() > 0.01)
-        {
-            let mut out = document::new_bitmap(w, h);
-            let image = self.base.as_image();
-            document::with_canvas(&mut out, |c| {
-                let mut p = Paint::default();
-                p.set_image_filter(image_filters::blur((sigma, sigma), None, None, None));
-                c.draw_image(&image, (0, 0), Some(&p));
-            });
-            let image = out.as_image();
-            self.blur_cache = Some((sigma, out, image));
-        }
-        &self.blur_cache.as_ref().expect("just built").1
+            (EffectKey::Blocks(((3.0 + strength * 11.25).round() as i32).max(2)), &self.pixel_cache)
+        } else {
+            // Higher strength → bigger sigma, in steps too small to see.
+            (EffectKey::Blur(((strength * 10.9375).max(1.0) * 64.0).round() as i32), &self.blur_cache)
+        };
+        let ready = cache.as_ref().is_some_and(|(k, _)| *k == key);
+        (!ready).then(|| EffectJob { key, base: self.base.as_image() })
     }
 
-    /// [`Self::effect_source`] as an image, made once per strength.
-    fn effect_image(&mut self, tool: DrawTool) -> Image {
-        self.effect_source(tool);
-        let cached = if tool == DrawTool::Pixelize {
-            self.pixel_cache.as_ref().map(|c| c.2.clone())
-        } else {
-            self.blur_cache.as_ref().map(|c| c.2.clone())
-        };
-        cached.expect("just built")
+    pub fn keep_effect(&mut self, (key, image): (EffectKey, Image)) {
+        match key {
+            EffectKey::Blocks(_) => self.pixel_cache = Some((key, image)),
+            EffectKey::Blur(_) => self.blur_cache = Some((key, image)),
+        }
     }
 
     fn end_region(&mut self) {
@@ -763,88 +565,51 @@ impl Editor {
             Some(d) => IRect::join(&d, &region),
             None => region,
         });
-        let clip = r.clip.clone();
+        let clip = r.clip.as_ref();
+        if r.rect_mode && r.tool.is_effect() {
+            let (src, area) = (self.effect_source(r.tool), Path::rect(r.rect, None));
+            return self.apply_region_op(Layer::Effects, region, |d| d.apply_effect(&src, &area, clip));
+        }
+        let Some((at, cov)) = self.coverage(&r, region) else { return };
         match r.tool {
             DrawTool::Brush => {
-                let cov = self.stroke_coverage(&r, region);
                 let s = self.settings(DrawTool::Brush);
                 let (color, opacity) = (s.color, s.opacity);
-                self.apply_region_op(Layer::Paint, region, |d| {
-                    d.paint_coverage(&cov, region.left, region.top, color, opacity, clip.as_ref())
-                });
+                self.apply_region_op(Layer::Paint, region, |d| d.paint_coverage(&cov, at, color, opacity, clip));
             }
             DrawTool::Blur | DrawTool::Pixelize => {
-                let src = self.effect_source(r.tool).clone();
-                if r.rect_mode {
-                    let area = Path::rect(r.rect, None);
-                    self.apply_region_op(Layer::Effects, region, |d| d.apply_effect(&src, &area, clip.as_ref()));
-                } else {
-                    let cov = self.stroke_coverage(&r, region);
-                    self.apply_region_op(Layer::Effects, region, |d| {
-                        d.apply_effect_coverage(&src, &cov, region.left, region.top, clip.as_ref())
-                    });
-                }
+                let src = self.effect_source(r.tool);
+                self.apply_region_op(Layer::Effects, region, |d| d.apply_effect_coverage(&src, &cov, at, clip));
             }
             // A no-op erase must not materialise an untouched layer.
             DrawTool::FilterEraser if self.doc.has_effects => {
-                let cov = self.stroke_coverage(&r, region);
-                self.apply_region_op(Layer::Effects, region, |d| {
-                    d.erase_effects_coverage(&cov, region.left, region.top, clip.as_ref())
-                });
+                self.apply_region_op(Layer::Effects, region, |d| d.erase_effects_coverage(&cov, at, clip));
             }
             DrawTool::Eraser if self.doc.has_paint || !self.doc.texts.is_empty() => {
                 // Raster ink and text erasure masks share one undo step. Effects are the
                 // Filter Eraser's job and are left alone.
-                let cov = self.stroke_coverage(&r, region);
-                self.apply_region_op(Layer::Paint, region, |d| {
-                    d.erase_paint_coverage(&cov, region.left, region.top, clip.as_ref())
-                });
+                self.apply_region_op(Layer::Paint, region, |d| d.erase_paint_coverage(&cov, at, clip));
             }
             DrawTool::AbsoluteEraser => {
-                let cov = self.stroke_coverage(&r, region);
-                self.apply_region_op(Layer::Absolute, region, |d| {
-                    d.absolute_erase_coverage(&cov, region.left, region.top, clip.as_ref())
-                });
+                self.apply_region_op(Layer::Absolute, region, |d| d.absolute_erase_coverage(&cov, at, clip));
                 let b = if r.rect_mode { r.rect } else { Rect::from_irect(region) };
-                self.absolute_bounds = Some(match self.absolute_bounds {
-                    Some(mut a) => {
-                        a.join(b);
-                        a
-                    }
-                    None => b,
-                });
+                self.absolute_bounds = Some(self.absolute_bounds.map_or(b, |a| Rect::join2(a, b)));
             }
             _ => {}
         }
     }
 
-    /// The gesture's coverage over `region`: an opaque greyscale bitmap whose luminance is the
-    /// strength. A stroke is the coverage built while it was drawn (hardness and, for erasers,
-    /// opacity included), cropped to `region`; a Ctrl-rect fills flat, an eraser's at its
-    /// opacity.
-    fn stroke_coverage(&self, r: &RegionGesture, region: IRect) -> Bitmap {
-        let mut cov = document::new_bitmap(region.width(), region.height());
-        cov.erase_color(Color::BLACK);
-        document::with_canvas(&mut cov, |c| {
-            c.translate((-region.left as f32, -region.top as f32));
-            if r.rect_mode {
-                let strength = if r.tool.is_eraser() { self.settings(r.tool).opacity.clamp(0.0, 1.0) } else { 1.0 };
-                let v = (strength * 255.0).round() as u8;
-                let mut fill = Paint::default();
-                fill.set_color(Color::from_rgb(v, v, v));
-                c.draw_rect(r.rect, &fill);
-            } else if let Some((at, stamped)) = r.stroke.as_ref().and_then(|s| s.coverage()) {
-                c.draw_image(stamped.as_image(), (at.left, at.top), None);
-            }
-        });
-        cov
-    }
-
     // ---- Painting the overlay ---------------------------------------------------------------
 
-    /// Frame area the live gesture currently affects (stroke, shape, region, text), padded for
-    /// stroke width and anti-aliasing. The view repaints the union of this before and after a
-    /// change.
+    /// What the latest point of a stroke or a dragged rectangle changed on screen: the rest of
+    /// it stays as it is painted.
+    pub fn live_damage(&self) -> Vec<IRect> {
+        let damage = self.region.iter().flat_map(|r| &r.damage);
+        damage.filter_map(|d| self.to_region(Rect::from_irect(*d).with_outset((1.0, 1.0)))).collect()
+    }
+
+    /// Frame area the shape being drawn or the text being typed or moved takes, padded for
+    /// stroke width and anti-aliasing. The view repaints it as it was before a change and after.
     pub fn live_bounds(&self) -> Option<IRect> {
         let mut out: Option<Rect> = None;
         let mut add = |r: Rect, pad: f32| {
@@ -857,64 +622,50 @@ impl Editor {
         if let Some((v, _)) = &self.shape {
             add(v.compute_bounds(), v.padding());
         }
-        // Only what the latest point changed is repainted: the rest of the stroke stays put.
-        if let Some(r) = &self.region {
-            if r.rect_mode {
-                add(r.rect, 2.0);
-            } else if let Some(d) = r.damage {
-                add(Rect::from_irect(d), 1.0);
-            }
+        if let Some(b) = self.live_text_bounds() {
+            add(b, 0.0);
         }
-        if let Some(t) = &self.text {
-            // The caret sits past the end of the last line, a font size tall.
-            add(t.compute_bounds(), t.font_size);
-        }
-        if self.text_drag.is_some() && let Some(bounds) = self.selected_text_bounds() { add(bounds, 3.0); }
         out.and_then(|r| self.to_region(r))
     }
 
     /// Paints everything the overlay shows above the dimmed frame: committed effects and
-    /// paint, the live gesture's preview, the text being typed with its caret, and the
+    /// paint, the live gesture's preview, the text being typed, and the
     /// checkerboard over absolute-erased areas. `canvas` is in frame coordinates; the caller
     /// clips it to the part it is repainting.
     pub fn paint(&mut self, canvas: &skia_safe::Canvas) {
-        // The overlay calls this once per repainted tile: everything costly is cached per
-        // document revision or per gesture step, never rebuilt here.
-        let live = self.live_frame();
-        let tool = live.as_ref().map(|(t, _, _)| *t);
-        let area = live.as_ref().and_then(|(_, a, _)| a.clone());
-        let live_cov = live.and_then(|(_, _, c)| c);
+        // The overlay calls this once per repainted tile, of 256 by 256 pixels: whatever is as
+        // large as the frame is read through `document::patch`, only as far as the tile shows it.
+        let shown = document::drawable(canvas);
+        let tool = self.region.as_ref().map(|r| r.tool);
+        let area = self.region.as_ref().filter(|r| r.rect_mode).map(|r| Path::rect(r.rect, None));
+        let live_cov = self.region.as_ref().and_then(|r| self.coverage(r, shown));
         let clip = self.region.as_ref().and_then(|r| r.clip.clone());
         let live_fx = match tool {
-            Some(t) if t.is_effect() => Some(self.effect_image(t)),
+            Some(t) if t.is_effect() => Some(self.effect_source(t)),
             _ => None,
         };
-        let [paint_img, fx_img, absolute_img] = self.layer_images();
 
         // A live soft eraser removes its layer's pixels inside an isolated layer, so only that
         // layer fades and the preview matches what the commit will produce.
-        let draw_layer = |layer: &Image, erasing: bool| match (&live_cov, erasing) {
-            (Some((reg, cov)), true) => {
+        let draw_layer = |layer: &Bitmap, erasing: bool| match (&live_cov, erasing) {
+            (Some((at, cov)), true) => {
                 canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default());
-                canvas.draw_image(layer, (0, 0), None);
+                document::draw_bitmap(canvas, layer, (0, 0), None);
                 canvas.save();
                 if let Some(c) = &clip {
                     canvas.clip_path(c, None, true);
                 }
                 let mut p = Paint::default();
                 p.set_blend_mode(BlendMode::DstOut);
-                p.set_color_filter(document::coverage_alpha_filter());
-                canvas.draw_image(cov, (reg.left, reg.top), Some(&p));
+                canvas.draw_image(cov, *at, Some(&p));
                 canvas.restore();
                 canvas.restore();
             }
-            _ => {
-                canvas.draw_image(layer, (0, 0), None);
-            }
+            _ => document::draw_bitmap(canvas, layer, (0, 0), None),
         };
 
         if self.doc.has_effects
-            && let Some(fx) = &fx_img
+            && let Some(fx) = self.doc.layer(Layer::Effects)
         {
             draw_layer(fx, tool == Some(DrawTool::FilterEraser));
         }
@@ -929,28 +680,28 @@ impl Editor {
             if let Some(area) = &area {
                 canvas.clip_path(area, None, true);
                 canvas.draw_image(src, (0, 0), None);
-            } else if let Some((reg, cov)) = &live_cov {
-                document::draw_through_coverage(canvas, src, cov, reg.left, reg.top);
+            } else if let Some((at, cov)) = &live_cov {
+                document::draw_through_coverage(canvas, src, cov, *at);
             }
             canvas.restore();
         }
 
         if self.doc.has_paint
-            && let Some(paint) = &paint_img
+            && let Some(paint) = self.doc.layer(Layer::Paint)
         {
             draw_layer(paint, tool == Some(DrawTool::Eraser));
         }
 
         // The live brush stroke: its coverage, in the brush colour, at the brush opacity.
         if tool == Some(DrawTool::Brush)
-            && let Some((reg, cov)) = &live_cov
+            && let Some((at, cov)) = &live_cov
         {
             let s = self.settings(DrawTool::Brush);
             canvas.save();
             if let Some(c) = &clip {
                 canvas.clip_path(c, None, true);
             }
-            canvas.draw_image(cov, (reg.left, reg.top), Some(&document::tint_paint(s.color, s.opacity)));
+            canvas.draw_image(cov, *at, Some(&document::tint_paint(s.color, s.opacity)));
             canvas.restore();
         }
         if let Some(v) = self.shape_preview() {
@@ -959,26 +710,31 @@ impl Editor {
         if !self.doc.texts.is_empty() {
             canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default());
             self.doc.draw_texts(canvas);
-            if tool == Some(DrawTool::Eraser) && let Some((region, coverage)) = &live_cov {
+            if tool == Some(DrawTool::Eraser) && let Some((at, coverage)) = &live_cov {
                 canvas.save();
                 if let Some(clip) = &clip { canvas.clip_path(clip, None, true); }
                 let mut paint = Paint::default();
                 paint.set_blend_mode(BlendMode::DstOut);
-                paint.set_color_filter(document::coverage_alpha_filter());
-                canvas.draw_image(coverage, (region.left, region.top), Some(&paint));
+                canvas.draw_image(coverage, *at, Some(&paint));
                 canvas.restore();
             }
             canvas.restore();
         }
-        if let Some(t) = &self.text {
-            t.draw(canvas);
-            draw_caret(canvas, t);
+        // The caret and the selection are the overlay's to draw: they blink and move without
+        // the letters being painted anew. Cut to the selection, as it will be once it is kept.
+        if let Some(t) = &self.typing {
+            canvas.save();
+            if let Some(clip) = &t.clip {
+                canvas.clip_path(clip, None, true);
+            }
+            t.object.draw(canvas);
+            canvas.restore();
         }
 
         // Absolute-erased areas show a transparency checkerboard: those pixels become
         // transparent on export, and this is the on-screen cue for it.
         if self.doc.has_absolute
-            && let (Some(bounds), Some(mask)) = (self.absolute_bounds, &absolute_img)
+            && let (Some(bounds), Some(mask)) = (self.absolute_bounds, self.doc.layer(Layer::Absolute))
         {
             canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().bounds(&bounds));
             let mut checker = Paint::default();
@@ -986,28 +742,19 @@ impl Editor {
             canvas.draw_rect(bounds, &checker);
             let mut keep = Paint::default();
             keep.set_blend_mode(BlendMode::DstIn);
-            canvas.draw_image(mask, (0, 0), Some(&keep));
+            document::draw_bitmap(canvas, mask, (0, 0), Some(&keep));
             canvas.restore();
         }
 
         // The Absolute Eraser previews as a red tint whose strength follows the coverage.
         if tool == Some(DrawTool::AbsoluteEraser)
-            && let Some((reg, cov)) = &live_cov
+            && let Some((at, cov)) = &live_cov
         {
-            let r = Rect::from_irect(*reg);
             canvas.save();
             if let Some(c) = &clip {
                 canvas.clip_path(c, None, true);
             }
-            canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().bounds(&r));
-            let mut red = Paint::default();
-            red.set_color(Color::from_argb(0xB0, 0xFF, 0x2D, 0x55));
-            canvas.draw_rect(r, &red);
-            let mut keep = Paint::default();
-            keep.set_blend_mode(BlendMode::DstIn);
-            keep.set_color_filter(document::coverage_alpha_filter());
-            canvas.draw_image(cov, (reg.left, reg.top), Some(&keep));
-            canvas.restore();
+            canvas.draw_image(cov, *at, Some(&document::tint_paint(Color::from_rgb(0xFF, 0x2D, 0x55), 0.69)));
             canvas.restore();
         }
     }
@@ -1037,45 +784,14 @@ impl Editor {
             return Color::BLACK;
         }
         let mut px = document::new_bitmap(1, 1);
-        let base = self.base.as_image();
         document::with_canvas(&mut px, |c| {
             c.translate((-x as f32, -y as f32));
-            c.draw_image(&base, (0, 0), None);
+            document::draw_bitmap(c, &self.base, (0, 0), None);
             self.doc.draw_overlay(c);
         });
         let b = document::pixels(&px);
         Color::from_rgb(b[2], b[1], b[0])
     }
-}
-
-fn utf16_byte_range(text: &str, range: Range<usize>) -> Range<usize> {
-    let mut units = 0;
-    let mut start = text.len();
-    let mut end = text.len();
-    for (byte, character) in text.char_indices() {
-        let next = units + character.len_utf16();
-        if range.start < next && start == text.len() { start = byte; }
-        if range.end <= units { end = byte; break; }
-        units = next;
-    }
-    start.min(end)..end
-}
-
-/// A caret at the end of the text being typed, measured with the same typeface the glyphs
-/// are drawn with so it does not drift off the line for other families.
-fn draw_caret(canvas: &skia_safe::Canvas, t: &VectorObject) {
-    let font = skia_safe::Font::from_typeface(crate::fonts::resolve(&t.font_family), t.font_size);
-    let lines: Vec<&str> = t.text.split('\n').collect();
-    let last = lines.last().copied().unwrap_or("");
-    let (spacing, _) = font.metrics();
-    let x = t.p1.x + font.measure_str(last, None).0;
-    let y = t.p1.y + (lines.len() - 1) as f32 * spacing;
-    let mut p = Paint::default();
-    p.set_color(t.color);
-    p.set_stroke_width((t.font_size / 16.0).max(1.5));
-    p.set_anti_alias(true);
-    // Ascent to descent, the line's full height, so the caret's middle is the line's.
-    canvas.draw_line((x + 1.0, y), (x + 1.0, y + t.line_height()), &p);
 }
 
 /// A repeating grey checkerboard: the "transparent" indicator.
@@ -1097,6 +813,20 @@ fn checker_shader() -> Option<skia_safe::Shader> {
         SamplingOptions::default(),
         None,
     )
+}
+
+/// Where two rectangles dragged from the same corner differ: the strips one covers and the other
+/// does not, a little wider for their antialiased edges.
+fn rims(a: Rect, b: Rect) -> Vec<IRect> {
+    let (left, right) = (a.left.min(b.left), a.right.max(b.right));
+    let (top, bottom) = (a.top.min(b.top), a.bottom.max(b.bottom));
+    let strips = [
+        (a.left != b.left, Rect::from_ltrb(left, top, a.left.max(b.left), bottom)),
+        (a.right != b.right, Rect::from_ltrb(a.right.min(b.right), top, right, bottom)),
+        (a.top != b.top, Rect::from_ltrb(left, top, right, a.top.max(b.top))),
+        (a.bottom != b.bottom, Rect::from_ltrb(left, a.bottom.min(b.bottom), right, bottom)),
+    ];
+    strips.into_iter().filter(|(moved, _)| *moved).map(|(_, s)| s.with_outset((1.0, 1.0)).round_out()).collect()
 }
 
 fn update_shape(v: &mut VectorObject, start: Point, cur: Point) {
@@ -1251,7 +981,7 @@ mod tests {
         e.begin_region(DrawTool::Eraser, Point::new(0.0, 0.0), true, None);
         e.extend(Point::new(100.0, 100.0));
         e.end_gesture();
-        let all_transparent = |e: &Editor| document::pixels(&e.document().render_overlay()).chunks_exact(4).all(|p| p[3] == 0);
+        let all_transparent = |e: &Editor| document::pixels(&e.document().render_overlay()).as_chunks::<4>().0.iter().all(|p| p[3] == 0);
         assert!(all_transparent(&e));
         let start = e.document().texts()[0].object.p1;
         assert!(e.begin_text_drag(Point::new(start.x + 2.0, start.y + 2.0)));
@@ -1265,14 +995,14 @@ mod tests {
     }
 
     #[test]
-    fn double_click_edit_reuses_the_object_and_undo_restores_the_old_text() {
+    fn editing_reuses_the_object_and_undo_restores_the_old_text() {
         let mut e = editor();
         e.begin_text(Point::new(10.0, 35.0), None);
         e.type_str("Hi");
         e.commit_text();
         let start = e.document().texts()[0].object.p1;
         let id = e.document().texts()[0].id;
-        assert!(e.edit_text_at(Point::new(start.x + 2.0, start.y + 2.0)));
+        assert!(e.edit_text_at(Point::new(e.document().texts()[0].bounds().right - 0.5, start.y + 2.0)));
         e.type_str("!");
         e.commit_text();
         assert_eq!(e.document().texts().len(), 1);
@@ -1294,7 +1024,7 @@ mod tests {
         e.end_gesture();
         let erased = e.document().render_overlay();
         assert_ne!(document::pixels(&original), document::pixels(&erased));
-        assert!(document::pixels(&erased).chunks_exact(4).any(|p| p[3] != 0));
+        assert!(document::pixels(&erased).as_chunks::<4>().0.iter().any(|p| p[3] != 0));
         let start = e.document().texts()[0].object.p1;
         assert!(e.begin_text_drag(Point::new(start.x + 2.0, start.y + 2.0)));
         e.extend(Point::new(start.x + 32.0, start.y + 2.0));
@@ -1332,6 +1062,7 @@ mod tests {
         assert_eq!(actual, 1..3);
         e.replace_native_text(Some(1..3), "Ж", false);
         assert_eq!(e.text_editing().unwrap().text, "AЖB");
+        e.move_caret(crate::typing::Motion::End, false);
         e.replace_native_text(None, "漢", true);
         e.replace_native_text(None, "漢字", true);
         e.replace_native_text(None, "漢字", false);
@@ -1360,10 +1091,115 @@ mod tests {
         let mut e = editor();
         e.settings_mut(DrawTool::Pixelize).opacity = 0.0;
         e.effect_source(DrawTool::Pixelize);
-        let small = e.pixel_cache.as_ref().unwrap().0;
+        assert_eq!(e.pixel_cache.as_ref().unwrap().0, EffectKey::Blocks(3));
+        assert!(e.effect_job(DrawTool::Pixelize).is_none(), "made once per strength");
         e.settings_mut(DrawTool::Pixelize).opacity = 1.0;
         e.effect_source(DrawTool::Pixelize);
-        assert!(e.pixel_cache.as_ref().unwrap().0 > small);
+        assert_eq!(e.pixel_cache.as_ref().unwrap().0, EffectKey::Blocks(14));
+    }
+
+    #[test]
+    fn an_effect_stroke_shows_the_frame_where_it_is_drawn() {
+        let mut base = document::new_bitmap(300, 200);
+        let rb = base.row_bytes();
+        for (i, px) in document::pixels_mut(&mut base).as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *px = [(i % (rb / 4) / 2) as u8, (i / (rb / 4)) as u8, 90, 255];
+        }
+        for tool in [DrawTool::Pixelize, DrawTool::Blur] {
+            let mut e = Editor::new(base.clone());
+            e.begin_region(tool, Point::new(120.0, 90.0), false, None);
+            e.extend(Point::new(260.0, 150.0));
+            let mut live = document::new_bitmap(300, 200);
+            document::with_canvas(&mut live, |c| e.paint(c));
+            let source = e.effect_source(tool);
+            e.end_gesture();
+            let mut whole = document::new_bitmap(300, 200);
+            document::with_canvas(&mut whole, |c| {
+                c.draw_image(&source, (0, 0), None);
+            });
+            let at = |b: &Bitmap| document::pixels(b)[120 * b.row_bytes() + 190 * 4..][..4].to_vec();
+            assert_eq!(at(&live), at(&whole), "{tool:?} while drawn");
+            assert_eq!(at(e.document().layer(Layer::Effects).unwrap()), at(&whole), "{tool:?} once drawn");
+        }
+    }
+
+    /// What the overlay keeps on screen: only the areas reported as changed are painted anew,
+    /// tile by tile as it does it (the edge of a clip comes out a little different in another
+    /// tile), in tiles small enough to show an area reported too small.
+    struct Screen(Bitmap);
+
+    impl Screen {
+        fn act(&mut self, e: &mut Editor, what: &str, f: impl FnOnce(&mut Editor)) {
+            let before = e.live_bounds();
+            f(e);
+            let areas = [before, e.live_bounds(), e.take_dirty()].into_iter().flatten().chain(e.live_damage());
+            for area in areas.collect::<Vec<_>>() {
+                Self::paint(&mut self.0, e, area);
+            }
+            let mut whole = document::new_bitmap(e.width(), e.height());
+            Self::paint(&mut whole, e, IRect::from_wh(e.width(), e.height()));
+            let (shown, right) = (document::pixels(&self.0), document::pixels(&whole));
+            for (i, (a, b)) in shown.iter().zip(right).enumerate() {
+                let (x, y) = (i % whole.row_bytes() / 4, i / whole.row_bytes());
+                assert!(a.abs_diff(*b) <= 2, "{what}: at {x},{y} {a} is shown instead of {b}");
+            }
+        }
+
+        fn paint(to: &mut Bitmap, e: &mut Editor, area: IRect) {
+            const TILE: i32 = 5;
+            for y in (area.top / TILE * TILE..area.bottom).step_by(TILE as usize) {
+                for x in (area.left / TILE * TILE..area.right).step_by(TILE as usize) {
+                    document::with_canvas(to, |c| {
+                        c.clip_rect(Rect::from_xywh(x as f32, y as f32, TILE as f32, TILE as f32), None, false);
+                        c.clear(Color::TRANSPARENT);
+                        e.paint(c);
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_reported_areas_change_on_screen() {
+        let mut e = editor();
+        let mut screen = Screen(document::new_bitmap(e.width(), e.height()));
+        let clip = Some(Path::oval(Rect::from_ltrb(5.0, 5.0, 95.0, 90.0), None));
+        screen.act(&mut e, "text", |e| {
+            e.begin_text(Point::new(12.0, 30.0), None);
+            e.type_str("Abc");
+        });
+        screen.act(&mut e, "text kept", Editor::commit_text);
+        let tools = [
+            (DrawTool::Brush, false),
+            (DrawTool::Blur, true),
+            (DrawTool::Pixelize, false),
+            (DrawTool::Eraser, true),
+            (DrawTool::FilterEraser, false),
+            (DrawTool::Eraser, false),
+            (DrawTool::AbsoluteEraser, true),
+        ];
+        for (tool, rect) in tools {
+            let named = |step: &str| format!("{tool:?} {step}, rect {rect}");
+            screen.act(&mut e, &named("press"), |e| e.begin_region(tool, Point::new(40.0, 40.0), rect, clip.clone()));
+            // Out, back through the start to the other side, and half the way back.
+            for (x, y) in [(70.0, 55.5), (90.3, 80.0), (60.0, 20.0), (10.0, 12.0), (30.7, 30.0)] {
+                screen.act(&mut e, &named("move"), |e| e.extend(Point::new(x, y)));
+            }
+            screen.act(&mut e, &named("release"), Editor::end_gesture);
+        }
+        screen.act(&mut e, "arrow", |e| e.begin_shape(DrawTool::Arrow, Point::new(80.0, 10.0), clip.clone()));
+        screen.act(&mut e, "arrow drawn", |e| e.extend(Point::new(20.0, 70.0)));
+        screen.act(&mut e, "arrow kept", Editor::end_gesture);
+        for step in 0..12 {
+            screen.act(&mut e, &format!("undo {step}"), |e| {
+                e.undo();
+            });
+        }
+        for step in 0..12 {
+            screen.act(&mut e, &format!("redo {step}"), |e| {
+                e.redo();
+            });
+        }
     }
 
     #[test]
@@ -1403,7 +1239,7 @@ mod tests {
         let mut e = editor();
         e.begin_brush(Point::new(10.0, 50.0), None);
         e.extend(Point::new(90.0, 50.0));
-        let live = e.live_bounds().unwrap();
+        let live = e.live_damage()[0];
         assert!(live.left <= 10 && live.top <= 48 && live.right >= 90 && live.bottom >= 52);
         let mut out = document::new_bitmap(100, 100);
         document::with_canvas(&mut out, |c| e.paint(c));
@@ -1412,7 +1248,7 @@ mod tests {
             255
         );
         e.end_gesture();
-        assert!(e.live_bounds().is_none());
+        assert!(e.live_damage().is_empty());
     }
 
     #[test]

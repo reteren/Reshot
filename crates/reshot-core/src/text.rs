@@ -3,12 +3,14 @@
 
 use skia_safe::{BlendMode, Canvas, Contains, Image, Paint, Path, Point, Rect};
 
-use crate::{document, tools::VectorObject};
+use crate::tools::VectorObject;
 
 #[derive(Clone)]
 struct Erasure {
     coverage: Image,
     offset: Point,
+    /// How much the text grew since it was erased.
+    scale: f32,
 }
 
 #[derive(Clone)]
@@ -40,18 +42,33 @@ impl TextAnnotation {
         for erasure in &self.erasures {
             let mut paint = Paint::default();
             paint.set_blend_mode(BlendMode::DstOut);
-            paint.set_color_filter(document::coverage_alpha_filter());
-            canvas.draw_image(&erasure.coverage,
-                (self.object.p1.x + erasure.offset.x, self.object.p1.y + erasure.offset.y), Some(&paint));
+            canvas.save();
+            canvas.translate((self.object.p1.x + erasure.offset.x, self.object.p1.y + erasure.offset.y));
+            if erasure.scale != 1.0 {
+                canvas.scale((erasure.scale, erasure.scale));
+            }
+            canvas.draw_image(&erasure.coverage, (0, 0), Some(&paint));
+            canvas.restore();
         }
         if !self.erasures.is_empty() { canvas.restore(); }
         canvas.restore();
+    }
+
+    /// Takes the same letters in another place, size or style; what was erased goes with them.
+    pub(crate) fn set_object(&mut self, object: VectorObject) {
+        let grown = object.font_size / self.object.font_size;
+        for erasure in &mut self.erasures {
+            erasure.offset *= grown;
+            erasure.scale *= grown;
+        }
+        self.object = object;
     }
 
     pub(crate) fn erase(&mut self, coverage: &Image, origin: Point) {
         self.erasures.push(Erasure {
             coverage: coverage.clone(),
             offset: Point::new(origin.x - self.object.p1.x, origin.y - self.object.p1.y),
+            scale: 1.0,
         });
     }
 }

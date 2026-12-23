@@ -171,8 +171,7 @@ pub fn place_topmost(hwnd: HWND, r: PxRect) {
 /// Because gpui's borderless windows keep `WS_CAPTION`, Windows 11 gives them the frame of a
 /// normal window, drawn around the whole window rectangle. Over a transparent window (the
 /// radial menu is a circle in a square) that showed as a faint square outline with a shadow
-/// around nothing. Opt-in per window: the recording corners keep the frame on purpose, as it
-/// outlines the recorded area with a soft shadow.
+/// around nothing, and around a recorded area as a second frame beside Reshot's brackets.
 pub fn no_frame(hwnd: HWND) {
     use windows::Win32::Graphics::Dwm::{
         DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute,
@@ -244,6 +243,12 @@ pub fn foreground_is_fullscreen_foreign_window() -> bool {
         let mut pid = 0;
         GetWindowThreadProcessId(fg, Some(&mut pid));
         if pid == GetCurrentProcessId() {
+            return false;
+        }
+        // The desktop itself covers the screens too.
+        let mut class = [0u16; 16];
+        let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(fg, &mut class).max(0) as usize;
+        if matches!(String::from_utf16_lossy(&class[..len]).as_str(), "Progman" | "WorkerW") {
             return false;
         }
         let mut rect = RECT::default();
@@ -348,6 +353,19 @@ pub fn force_foreground(hwnd: HWND, invasive: bool) -> bool {
         }
         GetForegroundWindow() == hwnd
     }
+}
+
+/// Whether Windows is set to show animations (Settings, Accessibility, Visual effects).
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let mut on = windows::core::BOOL(1);
+    // SAFETY: the call writes one BOOL to `on`.
+    let asked = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    asked.is_err() || on.as_bool()
 }
 
 /// Shows or hides a window without activating it.

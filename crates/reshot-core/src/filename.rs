@@ -1,6 +1,8 @@
 //! Output file names from the user's template (SPEC §15). Supports `{date}` and `{time}`;
 //! anything else is kept verbatim. Pure: no file-system access here.
 
+use std::path::{Path, PathBuf};
+
 pub use chrono::NaiveDateTime;
 
 /// Local wall-clock time, which is what the file name shows.
@@ -23,6 +25,15 @@ pub fn build(template: &str, extension: &str, now: NaiveDateTime) -> String {
     format!("{name}.{ext}")
 }
 
+/// Where a file called `name` can go in `directory` without replacing another: "name (2).png"
+/// when the first is `taken`, and so on. A template without `{time}` gives the same name all day.
+pub fn unused(directory: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let path = directory.join(name);
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    let next = |n: u32| directory.join(format!("{stem} ({n}).{extension}"));
+    if taken(&path) { (2..).map(next).find(|p| !taken(p)).unwrap_or(path) } else { path }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,6 +52,15 @@ mod tests {
             build("Reshot_{date}_{time}", ".PNG", at()),
             "Reshot_2026-07-28_09-05-03.png"
         );
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_next_free_number() {
+        let dir = Path::new("shots");
+        let taken = [dir.join("a.b.png"), dir.join("a.b (2).png")];
+        let is_taken = |p: &Path| taken.iter().any(|t| t == p);
+        assert_eq!(unused(dir, "a.b.png", is_taken), dir.join("a.b (3).png"));
+        assert_eq!(unused(dir, "c.png", is_taken), dir.join("c.png"));
     }
 
     #[test]

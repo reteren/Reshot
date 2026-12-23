@@ -4,7 +4,7 @@
 //! redo. `Ctx` is whatever the command needs: a [`CaptureDocument`] for raster edits, the
 //! overlay's whole session for selection changes.
 
-use skia_safe::{Bitmap, IRect};
+use skia_safe::{Bitmap, IRect, Rect};
 use std::collections::VecDeque;
 
 use crate::document::{self, CaptureDocument, Layer};
@@ -19,6 +19,11 @@ pub(crate) struct TextCommand {
 impl<Ctx: HasDocument + ?Sized> UndoableCommand<Ctx> for TextCommand {
     fn undo(&mut self, ctx: &mut Ctx) { ctx.document_mut().texts = self.before.clone(); }
     fn redo(&mut self, ctx: &mut Ctx) { ctx.document_mut().texts = self.after.clone(); }
+    fn area(&self) -> Option<Rect> {
+        // One step touches one text, but which one is not worth telling: they are few and small.
+        let texts = self.before.iter().chain(&self.after).map(|t| t.bounds().with_outset((2.0, 2.0)));
+        Some(texts.reduce(Rect::join2).unwrap_or_default())
+    }
 }
 
 pub const MAX_DEPTH: usize = 32;
@@ -26,6 +31,10 @@ pub const MAX_DEPTH: usize = 32;
 pub trait UndoableCommand<Ctx: ?Sized> {
     fn undo(&mut self, ctx: &mut Ctx);
     fn redo(&mut self, ctx: &mut Ctx);
+    /// What changes on screen when the step is taken back or made again; `None` = anything may.
+    fn area(&self) -> Option<Rect> {
+        None
+    }
     /// Payload bytes retained by the command, for diagnostics.
     fn retained_bytes(&self) -> usize {
         0
@@ -67,6 +76,20 @@ impl<Ctx: ?Sized> UndoHistory<Ctx> {
             self.undo.pop_front();
         }
         self.redo.clear();
+    }
+
+    /// What the next undo changes on screen, if it is known.
+    pub(crate) fn undo_area(&self) -> Option<Rect> {
+        self.undo.back()?.area()
+    }
+
+    pub(crate) fn redo_area(&self) -> Option<Rect> {
+        self.redo.last()?.area()
+    }
+
+    /// Forgets the newest step without taking it back: one that covers it follows.
+    pub(crate) fn drop_last(&mut self) {
+        self.undo.pop_back();
     }
 
     pub fn undo(&mut self, ctx: &mut Ctx) -> bool {
@@ -223,6 +246,12 @@ impl<Ctx: HasDocument + ?Sized> UndoableCommand<Ctx> for LayerRegionCommand {
     fn redo(&mut self, ctx: &mut Ctx) {
         self.apply(ctx.document_mut(), false);
         if let Some(texts) = &mut self.texts { texts.redo(ctx); }
+    }
+
+    fn area(&self) -> Option<Rect> {
+        let raster = Rect::from_irect(self.region);
+        let texts = self.texts.as_ref().and_then(UndoableCommand::<Ctx>::area).filter(|t| !t.is_empty());
+        Some(texts.map_or(raster, |t| Rect::join2(raster, t)))
     }
 
     fn retained_bytes(&self) -> usize {

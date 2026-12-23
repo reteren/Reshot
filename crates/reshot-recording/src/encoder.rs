@@ -158,6 +158,12 @@ impl Mp4VideoEncoder {
             .take()
             .context("video process missing")?
             .finish(FINALIZE_TIMEOUT)?;
+        if !ok && self.audio.is_none() && has_content(&self.video_path) {
+            // Killed because it hung, or it gave up half-way. The file is in fragments: all but
+            // the last second is there to be used.
+            log::warn!("ffmpeg stopped early, after {} frames; keeping what it wrote: {stderr}", self.frames);
+            return Ok(());
+        }
         if !ok || !has_content(&self.video_path) {
             remove_file(&self.video_path);
             if let Some(path) = &self.audio_path {
@@ -316,7 +322,7 @@ impl Mp4Muxer {
     }
 }
 
-fn has_content(path: &Path) -> bool {
+pub(crate) fn has_content(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.len() > 0)
 }
 pub(crate) fn remove_file(path: &Path) {
@@ -338,4 +344,32 @@ pub(crate) fn temp_path(suffix: &str) -> PathBuf {
         "reshot_{stamp:x}_{:x}_{suffix}",
         NEXT.fetch_add(1, Ordering::Relaxed)
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "runs the bundled ffmpeg"]
+    fn a_recording_whose_ffmpeg_was_killed_still_plays() -> Result<()> {
+        let (temp, output) = (temp_path("killed.mp4"), temp_path("saved.mp4"));
+        let mut encoder = Mp4VideoEncoder::new(&temp, 320, 240, 30, 1_000_000, None)?;
+        let mut frame = vec![0u8; 320 * 240 * 4];
+        for i in 0..300u32 {
+            frame.iter_mut().enumerate().for_each(|(j, b)| *b = (j as u32 / 7 + i * 3) as u8);
+            encoder.write_frame(&frame)?;
+        }
+        // What was written has to reach the disk: the last second or two may be missing.
+        std::thread::sleep(Duration::from_millis(500));
+        encoder.abort_handle().context("no handle")?.lock().expect("poisoned").kill()?;
+        encoder.finish()?;
+        assert!(Mp4Muxer::mux(&temp, &[], &output)?);
+        let (ok, log) = Ffmpeg::run(&format!("-hide_banner -i \"{}\" -f null -", output.display()))?;
+        remove_file(&temp);
+        remove_file(&output);
+        let frames = log.rsplit("frame=").next().and_then(|s| s.split_whitespace().next()?.parse::<u32>().ok());
+        assert!(ok && frames.is_some_and(|n| n >= 200), "{frames:?} frames of 300 decoded: {log}");
+        Ok(())
+    }
 }

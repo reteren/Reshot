@@ -2,10 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{
+use gpui_kit::{
     App, AppContext, AsyncApp, Context, FontWeight, IntoElement, ParentElement, Render, Styled,
     Window, WindowHandle, div, px, rgb, rgba,
 };
+use reshot_core::settings::VideoCornersSettings;
 use reshot_platform::win::{self, PxRect};
 
 use super::corners::{CornerWindow, prepare_visual_window};
@@ -22,9 +23,7 @@ pub(super) struct HudWindows {
 impl HudWindows {
     pub(super) fn open(
         resolution: String,
-        region: Option<PxRect>,
-        corner_color: &str,
-        corner_opacity: f64,
+        brackets: Option<(PxRect, &VideoCornersSettings)>,
         cx: &mut App,
     ) -> Option<Self> {
         let primary = win::primary_monitor_bounds();
@@ -41,7 +40,7 @@ impl HudWindows {
             bottom: top + h,
         };
         let handle = cx
-            .open_window(
+            .open_window_sync(
                 winutil::popup_options(winutil::logical(rect, scale), false),
                 |_, cx| {
                     cx.new(|_| RecordingHud {
@@ -64,18 +63,15 @@ impl HudWindows {
                 cx.background_executor()
                     .timer(Duration::from_millis(500))
                     .await;
-                if cx
-                    .update(|cx| handle.update(cx, |_, _, cx| cx.notify()))
-                    .ok()
-                    .and_then(Result::ok)
-                    .is_none()
-                {
+                if cx.update(|cx| handle.update(cx, |_, _, cx| cx.notify())).is_err() {
                     break;
                 }
             }
         })
         .detach();
-        let corners = region.and_then(|r| CornerWindow::open(r, corner_color, corner_opacity, cx));
+        let corners = brackets
+            .filter(|(_, look)| look.enabled)
+            .and_then(|(rect, look)| CornerWindow::open(rect, &look.color, look.opacity, cx));
         Some(Self {
             indicator: handle,
             corners,

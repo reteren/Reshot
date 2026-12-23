@@ -1,12 +1,15 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The GPUI fork, patched in below. Not a member: its own tests need files left out of the copy.
+exclude = ["third_party"]
 
 [workspace.package]
 version = "1.4.5"
 edition = "2024"
 license = "MIT"
-rust-version = "1.90"
+# gpui 0.3.0 uses `str::trim_prefix`; rust-toolchain.toml pins the compiler.
+rust-version = "1.100"
 
 [workspace.dependencies]
 reshot-core = { path = "crates/reshot-core" }
@@ -15,18 +18,23 @@ reshot-recording = { path = "crates/reshot-recording" }
 reshot-ocr = { path = "crates/reshot-ocr" }
 reshot-platform = { path = "crates/reshot-platform" }
 
-gpui = "0.2.2"
+# The one UI dependency: GPUI is `gpui_kit::*`. Only the unstyled layer (`gpui_kit::base`) is on;
+# Reshot draws its own VGUI look. `gpui-pre` is the kit's name for official gpui 0.3.0.
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre"] }
 anyhow = "1"
-thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tiny-skia = "0.11"
 parking_lot = "0.12"
-crossbeam-channel = "0.5"
 windows = "0.61"
-windows-core = "0.61"
 skia-safe = "0.156"
 log = "0.4"
+
+# GPUI 0.3.0 with the changes made for Nemora and a few for Reshot, listed in third_party/gpui/NEMORA.md
+# and third_party/RESHOT.md.
+[patch.crates-io]
+gpui = { path = "third_party/gpui" }
+gpui_platform_windows = { path = "third_party/gpui-platform-windows" }
+gpui_renderer_d3d11 = { path = "third_party/gpui-renderer-d3d11" }
 
 [profile.release]
 lto = "thin"

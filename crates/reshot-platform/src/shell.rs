@@ -126,6 +126,13 @@ impl Shell {
         Ok(Shell { hwnd, commands: cmd_tx, thread: Some(thread) })
     }
 
+    /// A shell with no thread, tray icon or hotkeys behind it: every command is dropped. For
+    /// the debug stand.
+    #[cfg(debug_assertions)]
+    pub fn detached() -> Shell {
+        Shell { hwnd: 0, commands: mpsc::channel().0, thread: None }
+    }
+
     fn send(&self, c: Command) {
         if self.commands.send(c).is_ok() {
             // SAFETY: posting to a window owned by our own live shell thread.

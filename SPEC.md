@@ -135,11 +135,22 @@ outline by `width × (1 − hardness) × 0.35`.
 
 ### 6.4 Text
 
-- Settings: font size, colour, opacity.
-- Typing inserts characters, `Enter` starts a new line, `Backspace` deletes.
-- `Esc`, clicking away, or switching tools commits the text and keeps it.
-- Drag an existing block with the Text or Selection tool to move it, keeping the grab offset.
-- Double-click a block with the Text tool to edit it. Delete removes the selected block.
+- Settings: font, letter size in pixels (24 by default), colour, opacity. They are kept between
+  captures while Reshot runs.
+- A click on empty canvas starts a text. A text near the edge of the selection moves in as far
+  as it needs to be seen whole.
+- **Moving:** a text can be dragged by any part of it at any time, while it is typed or after,
+  with the Text or Selection tool. Its corners resize it. The arrow keys move a selected text by
+  1 px, with `Shift` by 10 px.
+- **Editing:** with the Text tool a click on a text puts the caret there; with the Selection
+  tool a double-click does. While typing, `Shift` + click selects up to the pointer, a
+  double-click a word and a triple click everything.
+- Keys while typing: arrows, `Home`, `End`, all with `Ctrl` for words or the whole text and with
+  `Shift` to select; `Backspace` and `Delete`, with `Ctrl` for words; `Enter` for a new line;
+  `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V`; `Ctrl+Z` and `Ctrl+Y` within the text. With no letters
+  selected `Ctrl+C` copies the picture.
+- `Esc` finishes the text, a second `Esc` deselects it. Clicking away finishes it without
+  starting another; switching tools finishes it too. `Delete` removes the selected text.
 - A complete drag is one undo step. Text edits, moves, erasures and deletion support redo.
 - Normal erasing removes text pixel by pixel; erased parts stay erased when the block moves.
 
@@ -204,10 +215,11 @@ original.
   screen is **not** frozen while recording; the live image is captured.
 - The whole editing UI disappears during recording.
 - A small indicator window sits in a corner: a red light, a timer, and the resolution.
-- The bounds of the recorded area are shown with **corner brackets** and a thin outline with
-  a soft shadow (the system frame of the brackets' window). The settings can turn the
-  brackets off or change their colour and opacity; the outline and shadow always stay.
-- **Recording stops on the main hotkey.**
+- The bounds of the recorded area are shown with **corner brackets** and nothing else: no
+  outline, no shadow. The settings can turn the brackets off or change their colour and
+  opacity.
+- **Recording stops on the main hotkey.** The file is saved in the background, and a new capture
+  or recording can start meanwhile. Quitting Reshot waits until it is saved.
 
 Technical parameters:
 
@@ -239,7 +251,11 @@ picker.
 | Save As | Save As | A dialog for the folder and name |
 | Lens | Search with Google Lens | The result, as for Copy, opens in Google Lens in the default browser. The browser itself uploads it, so the results open in the user's own session; the image is scaled down to 2560 px on its longest side first. Reshot sends nothing to Google on its own |
 
-The file name follows a template, `Reshot_YYYY-MM-DD_HH-mm-ss.png` by default.
+The file name follows a template, `Reshot_YYYY-MM-DD_HH-mm-ss.png` by default. A name that is
+taken gets a number, `name (2).png`: Reshot never overwrites a file it was not told to.
+
+The overlay disappears at once on Copy, Save and Lens, and the file is written in the
+background. It returns, with the edits, only when that fails.
 
 ## 12. Undo and redo
 
@@ -299,7 +315,8 @@ edge of the screen and never covers the taskbar.
 | `Enter`, `Ctrl+C` | session | Copy and close |
 | `Ctrl+G` | session | Search with Google Lens and close |
 | Left button | on a selection's frame line, any tool | Move the area; on a handle, resize it |
-| `Esc` | session | Back out one layer: armed eyedropper, settings panel, unfinished polygon, then the session |
+| Arrow keys | selected text | Move it by 1 px, with `Shift` by 10 px |
+| `Esc` | session | Back out one layer: armed eyedropper, settings panel, unfinished polygon, typed text, selected text, then the session |
 
 ## 15. Settings
 
@@ -328,6 +345,8 @@ Stored as JSON in `%AppData%\reshot\settings.json`.
 | `video.corners.enabled` | `true` | Corner brackets around the recorded area |
 | `video.corners.color` | `#3C9898` | Bracket colour |
 | `video.corners.opacity` | `0.7` | Bracket opacity |
+| `overlay.hideFromCapture` | `false` | Keep the overlay out of screen shares and recordings made by other applications |
+| `overlay.hideCursorMovement` | `false` | Others see the cursor standing still while the overlay is open. Needs the setting above |
 | `update.auto` | `true` | Check GitHub for a newer release at startup and every 12 hours, and offer it in the corner (ARCHITECTURE §10) |
 | `radial.clickToChoose` | `true` | Keep the radial menu open after the hotkey is released and pick with a left click. Off = the menu is a gesture that ends with the keypress. The settings window offers this inverted, as "Choose by releasing the key" |
 

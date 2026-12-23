@@ -21,7 +21,7 @@ pub fn save(bitmap: &Bitmap, settings: &AppSettings) -> Result<PathBuf> {
     let dir = screenshot_dir(settings);
     std::fs::create_dir_all(&dir)?;
     let name = filename::build(&settings.filename.template, format.extension(), chrono_now());
-    let path = dir.join(name);
+    let path = filename::unused(&dir, &name, std::path::Path::exists);
     write(bitmap, &path, settings.format.quality)?;
     log::info!("Export: saved {}", path.display());
     Ok(path)

@@ -6,14 +6,16 @@ mod hud;
 mod track_prompt;
 
 use reshot_core::i18n::{tr, trf};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
+use std::path::{Path, PathBuf};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, Global, WindowHandle};
+use anyhow::{Result, anyhow};
+use async_channel::{Receiver, RecvError, TryRecvError};
+
+use gpui_kit::{App, AsyncApp, Global, WindowHandle};
 use reshot_capture::ScreenCaptureService;
 use reshot_core::settings::VideoCornersSettings;
 use reshot_core::{filename, paths};
@@ -29,6 +31,10 @@ use track_prompt::{Decision, TrackPrompt};
 struct RecordingState {
     active: Option<Active>,
     pending: HashMap<u64, PendingVideo>,
+    /// Threads writing finished recordings; the app waits for them before it exits.
+    saves: Vec<JoinHandle<()>>,
+    /// Every path given to a recording since the start: its file appears only at the end.
+    paths: HashSet<PathBuf>,
     serial: u64,
 }
 impl Global for RecordingState {}
@@ -37,14 +43,14 @@ enum Active {
     StartingVideo {
         serial: u64,
         stop_requested: bool,
-        receiver: Receiver<anyhow::Result<VideoRecorder>>,
+        receiver: Receiver<Result<VideoRecorder>>,
         rect: PxRect,
         corners: VideoCornersSettings,
     },
     StartingAudio {
         serial: u64,
         stop_requested: bool,
-        receiver: Receiver<anyhow::Result<AudioRecorder>>,
+        receiver: Receiver<Result<AudioRecorder>>,
     },
     Video {
         recorder: Box<VideoRecorder>,
@@ -56,9 +62,32 @@ enum Active {
     },
 }
 
+/// A take that is over and waits for the choice of its audio tracks.
 struct PendingVideo {
-    recorder: Box<VideoRecorder>,
+    take: Take,
     prompt: Option<WindowHandle<TrackPrompt>>,
+}
+
+/// A recorder being stopped on a thread of its own: ffmpeg still has frames to write.
+struct Take {
+    stopping: JoinHandle<Box<VideoRecorder>>,
+    path: PathBuf,
+    has_system: bool,
+    has_mic: bool,
+}
+
+impl Take {
+    fn stop(mut recorder: Box<VideoRecorder>) -> Self {
+        Self {
+            path: recorder.path.clone(),
+            has_system: recorder.has_system_track,
+            has_mic: recorder.has_mic_track,
+            stopping: thread::spawn(move || {
+                recorder.stop();
+                recorder
+            }),
+        }
+    }
 }
 
 fn state(cx: &mut App) -> &mut RecordingState {
@@ -118,11 +147,7 @@ pub fn start_video_with(
         );
         return;
     }
-    let path = directory.join(filename::build(
-        &settings.filename.template,
-        "mp4",
-        filename::now(),
-    ));
+    let path = new_path(cx, &directory, "mp4");
     let width = rect.width() as u32;
     let height = rect.height() as u32;
     let fps = if settings.video.fps <= 0 {
@@ -137,8 +162,9 @@ pub fn start_video_with(
         mic_device: Some(settings.audio.mic_device.clone()),
         include_pids: Vec::new(),
     });
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = async_channel::bounded(1);
     thread::spawn(move || {
+        let asked = std::time::Instant::now();
         let capture = ScreenCaptureService::new();
         let result = VideoRecorder::new(
             &capture,
@@ -153,7 +179,8 @@ pub fn start_video_with(
             mask,
             width as usize,
         );
-        let _ = sender.send(result);
+        log::info!("Recorder ready in {} ms.", asked.elapsed().as_millis());
+        let _ = sender.send_blocking(result);
     });
     let serial = {
         let s = state(cx);
@@ -161,13 +188,17 @@ pub fn start_video_with(
         s.active = Some(Active::StartingVideo {
             serial: s.serial,
             stop_requested: false,
-            receiver,
+            receiver: receiver.clone(),
             rect,
             corners: settings.video.corners,
         });
         s.serial
     };
-    poll_start(cx, serial);
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let result = receiver.recv().await;
+        cx.update(|cx| video_started(cx, serial, result));
+    })
+    .detach();
 }
 
 pub fn start_audio(cx: &mut App, sources: AudioSources) {
@@ -200,20 +231,16 @@ pub fn start_audio(cx: &mut App, sources: AudioSources) {
         );
         return;
     }
-    let path = directory.join(filename::build(
-        &settings.filename.template,
-        "m4a",
-        filename::now(),
-    ));
+    let path = new_path(cx, &directory, "m4a");
     {
         let app = cx.global_mut::<ReshotApp>();
         app.settings.current_mut().audio.system = sources.system_full;
         app.settings.current_mut().audio.mic = sources.mic;
         app.settings.save();
     }
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = async_channel::bounded(1);
     thread::spawn(move || {
-        let _ = sender.send(AudioRecorder::new(&path, &sources));
+        let _ = sender.send_blocking(AudioRecorder::new(&path, &sources));
     });
     let serial = {
         let s = state(cx);
@@ -221,292 +248,201 @@ pub fn start_audio(cx: &mut App, sources: AudioSources) {
         s.active = Some(Active::StartingAudio {
             serial: s.serial,
             stop_requested: false,
-            receiver,
+            receiver: receiver.clone(),
         });
         s.serial
     };
-    poll_start(cx, serial);
-}
-
-fn poll_start(cx: &mut App, serial: u64) {
     cx.spawn(async move |cx: &mut AsyncApp| {
-        loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(20))
-                .await;
-            if cx.update(|cx| complete_start(cx, serial)).unwrap_or(true) {
-                break;
-            }
-        }
+        let result = receiver.recv().await;
+        cx.update(|cx| audio_started(cx, serial, result));
     })
     .detach();
 }
 
-fn complete_start(cx: &mut App, serial: u64) -> bool {
-    let active = state(cx).active.take();
-    match active {
-        Some(Active::StartingVideo {
-            serial: id,
-            stop_requested,
-            receiver,
-            rect,
-            corners,
-        }) if id == serial => match receiver.try_recv() {
-            Ok(Ok(recorder)) if stop_requested => {
-                let (system, mic) = (recorder.has_system_track, recorder.has_mic_track);
-                finish_video(cx, Box::new(recorder), system, mic);
-            }
-            Ok(Ok(recorder)) => {
-                // The brackets' window always opens: Windows draws its thin outline and soft
-                // shadow around the recorded area. The brackets setting only hides the brackets.
-                let opacity = if corners.enabled { corners.opacity } else { 0.0 };
-                let hud = HudWindows::open(
-                    format!("{}×{}", recorder.width, recorder.height),
-                    Some(rect),
-                    &corners.color,
-                    opacity,
-                    cx,
-                );
-                log::info!("Recording started: {}", recorder.path.display());
-                let hotkey = cx.global::<ReshotApp>().settings.current().hotkey.clone();
-                app::balloon(
-                    cx,
-                    tr("Reshot: recording"),
-                    &trf("Recording started. Press {hotkey} to stop.", &[("hotkey", &hotkey)]),
-                    BalloonIcon::Info,
-                );
-                state(cx).active = Some(Active::Video {
-                    recorder: Box::new(recorder),
-                    hud,
-                });
-            }
-            Ok(Err(error)) => {
-                log::error!("Recording failed to start: {error:#}");
-                app::balloon(
-                    cx,
-                    tr("Reshot: recording failed"),
-                    &format!("{error:#}"),
-                    BalloonIcon::Error,
-                );
-            }
-            Err(TryRecvError::Disconnected) => {
-                log::error!("Recording startup worker terminated unexpectedly");
-                app::balloon(
-                    cx,
-                    tr("Reshot: recording failed"),
-                    tr("Recording startup worker terminated unexpectedly."),
-                    BalloonIcon::Error,
-                );
-            }
-            Err(TryRecvError::Empty) => {
-                state(cx).active = Some(Active::StartingVideo {
-                    serial: id,
-                    stop_requested,
-                    receiver,
-                    rect,
-                    corners,
-                });
-                return false;
-            }
-        },
-        Some(Active::StartingAudio {
-            serial: id,
-            stop_requested,
-            receiver,
-        }) if id == serial => match receiver.try_recv() {
-            Ok(Ok(recorder)) if stop_requested => finish_audio(cx, recorder),
-            Ok(Ok(recorder)) => {
-                let hud = HudWindows::open(tr("Audio").into(), None, "#FF0000", 1.0, cx);
-                log::info!("Audio recording started: {}", recorder.path.display());
-                let settings = cx.global::<ReshotApp>().settings.current();
-                let hotkey = if settings.audio_hotkey.is_empty() {
-                    settings.hotkey.clone()
-                } else {
-                    settings.audio_hotkey.clone()
-                };
-                app::balloon(
-                    cx,
-                    tr("Reshot: audio recording"),
-                    &trf("Audio recording started. Press {hotkey} to stop.", &[("hotkey", &hotkey)]),
-                    BalloonIcon::Info,
-                );
-                state(cx).active = Some(Active::Audio {
-                    recorder: Box::new(recorder),
-                    hud,
-                });
-            }
-            Ok(Err(error)) => {
-                log::error!("Audio recording failed to start: {error:#}");
-                app::balloon(
-                    cx,
-                    tr("Reshot: audio recording failed"),
-                    &format!("{error:#}"),
-                    BalloonIcon::Error,
-                );
-            }
-            Err(TryRecvError::Disconnected) => {
-                log::error!("Audio startup worker terminated unexpectedly");
-                app::balloon(
-                    cx,
-                    tr("Reshot: audio recording failed"),
-                    tr("Recording startup worker terminated unexpectedly."),
-                    BalloonIcon::Error,
-                );
-            }
-            Err(TryRecvError::Empty) => {
-                state(cx).active = Some(Active::StartingAudio {
-                    serial: id,
-                    stop_requested,
-                    receiver,
-                });
-                return false;
-            }
-        },
+fn new_path(cx: &mut App, directory: &Path, extension: &str) -> PathBuf {
+    let template = cx.global::<ReshotApp>().settings.current().filename.template.clone();
+    let name = filename::build(&template, extension, filename::now());
+    let paths = &mut state(cx).paths;
+    let path = filename::unused(directory, &name, |p| p.exists() || paths.contains(p));
+    paths.insert(path.clone());
+    path
+}
+
+/// What the worker that starts a recorder came back with; no answer means it panicked.
+fn started<T>(result: Result<Result<T>, RecvError>) -> Result<T> {
+    result.unwrap_or_else(|_| Err(anyhow!(tr("Recording startup worker terminated unexpectedly."))))
+}
+
+fn video_started(cx: &mut App, serial: u64, result: Result<Result<VideoRecorder>, RecvError>) {
+    let (stop_requested, rect, corners) = match state(cx).active.take() {
+        Some(Active::StartingVideo { serial: id, stop_requested, rect, corners, .. }) if id == serial => {
+            (stop_requested, rect, corners)
+        }
         other => {
             state(cx).active = other;
+            return;
+        }
+    };
+    match started(result) {
+        Ok(recorder) if stop_requested => {
+            save_whole(cx, Take::stop(Box::new(recorder)));
+        }
+        Ok(recorder) => {
+            let hud = HudWindows::open(
+                format!("{}×{}", recorder.width, recorder.height),
+                Some((rect, &corners)),
+                cx,
+            );
+            log::info!("Recording started: {}", recorder.path.display());
+            let hotkey = cx.global::<ReshotApp>().settings.current().hotkey.clone();
+            app::balloon(
+                cx,
+                tr("Reshot: recording"),
+                &trf("Recording started. Press {hotkey} to stop.", &[("hotkey", &hotkey)]),
+                BalloonIcon::Info,
+            );
+            state(cx).active = Some(Active::Video {
+                recorder: Box::new(recorder),
+                hud,
+            });
+        }
+        Err(error) => {
+            log::error!("Recording failed to start: {error:#}");
+            app::balloon(cx, tr("Reshot: recording failed"), &format!("{error:#}"), BalloonIcon::Error);
         }
     }
-    true
+}
+
+fn audio_started(cx: &mut App, serial: u64, result: Result<Result<AudioRecorder>, RecvError>) {
+    let stop_requested = match state(cx).active.take() {
+        Some(Active::StartingAudio { serial: id, stop_requested, .. }) if id == serial => stop_requested,
+        other => {
+            state(cx).active = other;
+            return;
+        }
+    };
+    match started(result) {
+        Ok(recorder) if stop_requested => save_audio(cx, recorder),
+        Ok(recorder) => {
+            let hud = HudWindows::open(tr("Audio").into(), None, cx);
+            log::info!("Audio recording started: {}", recorder.path.display());
+            let settings = cx.global::<ReshotApp>().settings.current();
+            let hotkey = if settings.audio_hotkey.is_empty() {
+                settings.hotkey.clone()
+            } else {
+                settings.audio_hotkey.clone()
+            };
+            app::balloon(
+                cx,
+                tr("Reshot: audio recording"),
+                &trf("Audio recording started. Press {hotkey} to stop.", &[("hotkey", &hotkey)]),
+                BalloonIcon::Info,
+            );
+            state(cx).active = Some(Active::Audio {
+                recorder: Box::new(recorder),
+                hud,
+            });
+        }
+        Err(error) => {
+            log::error!("Audio recording failed to start: {error:#}");
+            app::balloon(cx, tr("Reshot: audio recording failed"), &format!("{error:#}"), BalloonIcon::Error);
+        }
+    }
 }
 
 pub fn stop(cx: &mut App) {
-    let active = state(cx).active.take();
-    match active {
-        Some(Active::StartingVideo {
-            serial,
-            receiver,
-            rect,
-            corners,
-            ..
-        }) => {
-            state(cx).active = Some(Active::StartingVideo {
-                serial,
-                stop_requested: true,
-                receiver,
-                rect,
-                corners,
-            })
+    match &mut state(cx).active {
+        // The recorder is still on its way; it is stopped as soon as it is there.
+        Some(Active::StartingVideo { stop_requested, .. } | Active::StartingAudio { stop_requested, .. }) => {
+            *stop_requested = true;
+            return;
         }
-        Some(Active::StartingAudio {
-            serial, receiver, ..
-        }) => {
-            state(cx).active = Some(Active::StartingAudio {
-                serial,
-                stop_requested: true,
-                receiver,
-            })
-        }
-        Some(Active::Video { mut recorder, hud }) => {
+        Some(Active::Video { .. } | Active::Audio { .. }) => {}
+        None => return,
+    }
+    match state(cx).active.take() {
+        Some(Active::Video { recorder, hud }) => {
             if let Some(hud) = hud {
                 hud.close(cx);
             }
-            let _ = recorder.stop();
-            let settings = cx.global::<ReshotApp>().settings.current().clone();
-            let has_system = recorder.has_system_track;
-            let has_mic = recorder.has_mic_track;
-            if settings.video.audio.ask_on_save && (has_system || has_mic) {
-                let id = {
-                    let s = state(cx);
-                    s.serial += 1;
-                    s.serial
-                };
-                state(cx).pending.insert(
-                    id,
-                    PendingVideo {
-                        recorder,
-                        prompt: None,
-                    },
-                );
-                let prompt = TrackPrompt::open(
-                    id,
-                    has_system,
-                    has_mic,
-                    settings.video.audio.system,
-                    settings.video.audio.mic,
-                    cx,
-                );
-                if let Some(prompt) = prompt {
-                    if let Some(pending) = state(cx).pending.get_mut(&id) {
-                        pending.prompt = Some(prompt);
-                    }
-                } else {
-                    decide(
-                        id,
-                        Decision {
-                            keep_system: has_system,
-                            keep_mic: has_mic,
-                            never_ask: false,
-                        },
-                        cx,
-                    );
-                }
-            } else {
-                finish_video(cx, recorder, has_system, has_mic);
+            let take = Take::stop(recorder);
+            let audio = cx.global::<ReshotApp>().settings.current().video.audio.clone();
+            let (has_system, has_mic) = (take.has_system, take.has_mic);
+            if !audio.ask_on_save || !(has_system || has_mic) {
+                save_video(cx, take, has_system, has_mic);
+                return;
+            }
+            let id = {
+                let s = state(cx);
+                s.serial += 1;
+                s.pending.insert(s.serial, PendingVideo { take, prompt: None });
+                s.serial
+            };
+            let prompt = TrackPrompt::open(id, has_system, has_mic, audio.system, audio.mic, cx);
+            if prompt.is_none() {
+                let everything = Decision { keep_system: has_system, keep_mic: has_mic, never_ask: false };
+                decide(id, everything, cx);
+            } else if let Some(pending) = state(cx).pending.get_mut(&id) {
+                pending.prompt = prompt;
             }
         }
         Some(Active::Audio { recorder, hud }) => {
             if let Some(hud) = hud {
                 hud.close(cx);
             }
-            finish_audio(cx, *recorder);
+            save_audio(cx, *recorder);
         }
-        None => {}
+        other => state(cx).active = other,
     }
 }
 
-fn finish_video(cx: &App, mut recorder: Box<VideoRecorder>, keep_system: bool, keep_mic: bool) {
-    match recorder.finish(keep_system, keep_mic) {
-        Ok(true) => {
-            log::info!("Recording saved: {}", recorder.path.display());
-            app::balloon(
-                cx,
-                tr("Reshot: recording saved"),
-                &recorder.path.display().to_string(),
-                BalloonIcon::Info,
-            );
-        }
-        Ok(false) => {
-            log::error!("Recording could not be saved: {}", recorder.path.display());
-            app::balloon(
-                cx,
-                tr("Reshot: recording save failed"),
-                &recorder.path.display().to_string(),
-                BalloonIcon::Error,
-            );
-        }
-        Err(error) => {
-            log::error!("Recording save failed: {error:#}");
-            app::balloon(
-                cx,
-                tr("Reshot: recording save failed"),
-                &format!("{error:#}"),
-                BalloonIcon::Error,
-            );
-        }
-    }
+fn save_video(cx: &mut App, take: Take, keep_system: bool, keep_mic: bool) {
+    let titles = (tr("Reshot: recording saved"), tr("Reshot: recording save failed"));
+    let path = take.path.clone();
+    save(cx, titles, path.clone(), move || {
+        let mut recorder = take.stopping.join().map_err(|_| anyhow!("the recorder panicked"))?;
+        anyhow::ensure!(recorder.finish(keep_system, keep_mic)?, "{}", path.display());
+        Ok(())
+    });
 }
 
-fn finish_audio(cx: &App, mut recorder: AudioRecorder) {
-    match recorder.stop() {
-        Ok(()) => {
-            log::info!("Audio recording saved: {}", recorder.path.display());
-            app::balloon(
-                cx,
-                tr("Reshot: audio saved"),
-                &recorder.path.display().to_string(),
-                BalloonIcon::Info,
-            );
+fn save_audio(cx: &mut App, mut recorder: AudioRecorder) {
+    let titles = (tr("Reshot: audio saved"), tr("Reshot: audio save failed"));
+    save(cx, titles, recorder.path.clone(), move || recorder.stop());
+}
+
+/// Runs `work`, which writes a finished recording, on a thread of its own and tells in the tray
+/// how it went. ffmpeg may need seconds for a long take; until then the hotkey, the settings
+/// and the next recording work as usual.
+fn save(
+    cx: &mut App,
+    (saved, failed): (&'static str, &'static str),
+    path: PathBuf,
+    work: impl FnOnce() -> Result<()> + Send + 'static,
+) {
+    let (sender, receiver) = async_channel::bounded(1);
+    let file = path.clone();
+    let worker = thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let result = work();
+        // Told here: on exit nothing else gets to run any more.
+        match &result {
+            Ok(()) => log::info!("Recording saved in {} ms: {}", started.elapsed().as_millis(), file.display()),
+            Err(error) => log::error!("Recording save failed: {error:#}"),
         }
-        Err(error) => {
-            log::error!("Audio recording save failed: {error:#}");
-            app::balloon(
-                cx,
-                tr("Reshot: audio save failed"),
-                &format!("{error:#}"),
-                BalloonIcon::Error,
-            );
-        }
-    }
+        let _ = sender.send_blocking(result);
+    });
+    let saves = &mut state(cx).saves;
+    saves.retain(|worker| !worker.is_finished());
+    saves.push(worker);
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let result = receiver.recv().await.unwrap_or_else(|_| Err(anyhow!("{}", path.display())));
+        cx.update(|cx| match result {
+            Ok(()) => app::balloon(cx, saved, &path.display().to_string(), BalloonIcon::Info),
+            Err(error) => app::balloon(cx, failed, &format!("{error:#}"), BalloonIcon::Error),
+        });
+    })
+    .detach();
 }
 
 /// Debug builds: the audio-track prompt with no recording behind it (`--preview-track-prompt`).
@@ -516,12 +452,13 @@ pub fn preview_track_prompt(cx: &mut App) {
     let _ = TrackPrompt::open(u64::MAX, true, true, true, true, cx);
 }
 
-/// Debug builds: the REC indicator and the outline around a fixed area, brackets off,, with no recording
+/// Debug builds: the REC indicator and the brackets around a fixed area, with no recording
 /// behind them (`--preview-recording-hud`). They stay until the process exits.
 #[cfg(debug_assertions)]
-pub fn preview_recording_hud(cx: &mut App) {
+pub fn preview_recording_hud(cx: &mut App, brackets: bool) {
     let region = reshot_platform::win::PxRect { left: 400, top: 300, right: 1200, bottom: 800 };
-    let _ = hud::HudWindows::open("800x500".into(), Some(region), "#3C9898", 0.0, cx);
+    let look = VideoCornersSettings { enabled: brackets, ..Default::default() };
+    let _ = hud::HudWindows::open("800x500".into(), Some((region, &look)), cx);
 }
 
 fn decide(id: u64, decision: Decision, cx: &mut App) {
@@ -533,56 +470,62 @@ fn decide(id: u64, decision: Decision, cx: &mut App) {
         app.settings.current_mut().video.audio.ask_on_save = false;
         app.settings.save();
     }
-    finish_video(
-        cx,
-        pending.recorder,
-        decision.keep_system,
-        decision.keep_mic,
-    );
+    save_video(cx, pending.take, decision.keep_system, decision.keep_mic);
 }
 
-/// Called by the app's exit path so a modeless track prompt cannot strand its take.
+/// Called by the app's exit path: finishes whatever is being recorded, asked about or written,
+/// and returns once it is all on the disk.
 pub fn shutdown(cx: &mut App) {
-    // A startup worker owns the recorder until its result arrives. Wait for it here: otherwise
-    // quitting before WGC's first frame could discard a take that has already begun.
     match state(cx).active.take() {
-        Some(Active::StartingVideo { receiver, .. }) => match receiver.recv() {
-            Ok(Ok(recorder)) => {
-                let (system, mic) = (recorder.has_system_track, recorder.has_mic_track);
-                finish_video(cx, Box::new(recorder), system, mic);
-            }
-            Ok(Err(error)) => log::error!("Recording startup on exit: {error:#}"),
-            Err(error) => log::error!("Recording startup on exit: {error}"),
+        // A startup worker owns the recorder until its result arrives. Wait for it here: otherwise
+        // quitting before WGC's first frame could discard a take that has already begun.
+        Some(Active::StartingVideo { receiver, .. }) => match wait_for(&receiver) {
+            Ok(recorder) => save_whole(cx, Take::stop(Box::new(recorder))),
+            Err(error) => log::error!("Recording startup on exit: {error:#}"),
         },
-        Some(Active::StartingAudio { receiver, .. }) => match receiver.recv() {
-            Ok(Ok(recorder)) => finish_audio(cx, recorder),
-            Ok(Err(error)) => log::error!("Audio startup on exit: {error:#}"),
-            Err(error) => log::error!("Audio startup on exit: {error}"),
+        Some(Active::StartingAudio { receiver, .. }) => match wait_for(&receiver) {
+            Ok(recorder) => save_audio(cx, recorder),
+            Err(error) => log::error!("Audio startup on exit: {error:#}"),
         },
-        Some(Active::Video { mut recorder, hud }) => {
+        Some(Active::Video { recorder, hud }) => {
             if let Some(hud) = hud {
                 hud.close(cx);
             }
-            let (system, mic) = (recorder.has_system_track, recorder.has_mic_track);
-            let _ = recorder.stop();
-            finish_video(cx, recorder, system, mic);
+            save_whole(cx, Take::stop(recorder));
         }
         Some(Active::Audio { recorder, hud }) => {
             if let Some(hud) = hud {
                 hud.close(cx);
             }
-            finish_audio(cx, *recorder);
+            save_audio(cx, *recorder);
         }
         None => {}
     }
-    let pending = std::mem::take(&mut state(cx).pending);
-    for (_, take) in pending {
-        if let Some(prompt) = take.prompt {
+    for (_, pending) in std::mem::take(&mut state(cx).pending) {
+        if let Some(prompt) = pending.prompt {
             let _ = prompt.update(cx, |_, window, _| window.remove_window());
         }
-        let keep_system = take.recorder.has_system_track;
-        let keep_mic = take.recorder.has_mic_track;
-        finish_video(cx, take.recorder, keep_system, keep_mic);
+        save_whole(cx, pending.take);
+    }
+    for worker in std::mem::take(&mut state(cx).saves) {
+        let _ = worker.join();
+    }
+}
+
+fn save_whole(cx: &mut App, take: Take) {
+    let (system, mic) = (take.has_system, take.has_mic);
+    save_video(cx, take, system, mic);
+}
+
+/// Waits on the spot. Not with `recv_blocking`: the task that awaits the same channel would be
+/// the one woken, and it cannot run while the main thread stands here.
+fn wait_for<T>(receiver: &Receiver<Result<T>>) -> Result<T> {
+    loop {
+        match receiver.try_recv() {
+            Ok(result) => return result,
+            Err(TryRecvError::Empty) => thread::sleep(Duration::from_millis(10)),
+            Err(TryRecvError::Closed) => return started(Err(RecvError)),
+        }
     }
 }
 

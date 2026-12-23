@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext, AsyncApp, Global, WindowHandle};
+use gpui_kit::{App, AppContext, AsyncApp, Global, WindowHandle};
 use reshot_capture::ScreenCaptureService;
 use reshot_core::hotkey::HotkeyDefinition;
 use reshot_core::i18n::{tr, trf};
@@ -26,7 +26,7 @@ const HOLD_POLL: Duration = Duration::from_millis(8);
 pub struct ReshotApp {
     pub settings: SettingsService,
     shell: Shell,
-    _single: SingleInstance,
+    _single: Option<SingleInstance>,
     capture: Arc<ScreenCaptureService>,
     session: SessionStateMachine,
     paused: bool,
@@ -94,6 +94,43 @@ fn register_audio(shell: &Shell, text: &str) {
     }
 }
 
+/// Fonts and how text is laid out: everything a window needs before it is opened.
+pub fn init_look(cx: &mut App) {
+    crate::assets::register_fonts(cx);
+    // Lists scroll as they do in a browser: the wheel glides, 100 px a notch of three lines, and
+    // the middle button pans. Both come with the GPUI fork (F26 and F32 in its NEMORA.md).
+    cx.set_global(gpui_kit::WheelMotion {
+        line: gpui_kit::px(100.0 / 3.0),
+        elapsed: |since, cx| {
+            win::animations_enabled().then(|| cx.background_executor().now().saturating_duration_since(since))
+        },
+    });
+    gpui_kit::MiddleClickAutoscroll::init(cx);
+}
+
+/// The app's state for the debug stand: no tray, no hotkeys, settings that are never saved.
+#[cfg(debug_assertions)]
+pub fn init_for_stand(cx: &mut App, settings: SettingsService, shell: Shell) {
+    cx.set_global(ReshotApp {
+        settings,
+        shell,
+        _single: None,
+        capture: Arc::new(ScreenCaptureService::new()),
+        session: SessionStateMachine::new(),
+        paused: false,
+        main_vk: 0,
+        hold_detecting: false,
+        press_generation: 0,
+        capture_generation: 0,
+        overlay: None,
+    });
+}
+
+#[cfg(debug_assertions)]
+pub fn set_videos_folder_for_stand(cx: &mut App, folder: &str) {
+    cx.global_mut::<ReshotApp>().settings.current_mut().paths.videos = folder.into();
+}
+
 pub fn init(
     cx: &mut App,
     resident: Resident,
@@ -104,15 +141,12 @@ pub fn init(
 ) {
     let Resident { settings, shell, single, main_vk } = resident;
 
-    // gpui on Windows quits when its last window closes. A tray utility has no window most of
-    // the time, so one invisible window anchors the process for its whole life.
-    open_anchor(cx);
-    crate::assets::register_fonts(cx);
+    init_look(cx);
 
     let app = ReshotApp {
         settings,
         shell,
-        _single: single,
+        _single: Some(single),
         capture: Arc::new(ScreenCaptureService::new()),
         session: SessionStateMachine::new(),
         paused: false,
@@ -123,23 +157,22 @@ pub fn init(
         overlay: None,
     };
     cx.set_global(app);
+    cx.on_window_closed(on_window_closed).detach();
 
     cx.spawn(async move |cx: &mut AsyncApp| {
         // Keep the event which woke the UI ahead of clicks queued during UI startup.
         if let Some(event) = initial_event {
-            let _ = cx.update(|cx| on_shell_event(event, cx));
+            cx.update(|cx| on_shell_event(event, cx));
         }
         while let Ok(event) = events.recv().await {
-            if cx.update(|cx| on_shell_event(event, cx)).is_err() {
-                break;
-            }
+            cx.update(|cx| on_shell_event(event, cx));
         }
     })
     .detach();
 
     if capture_now {
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let _ = cx.update(|cx| capture(cx, "cli --capture"));
+            cx.update(|cx| capture(cx, "cli --capture"));
         })
         .detach();
     }
@@ -151,7 +184,7 @@ pub fn init(
         let has = |flag: &str| std::env::args().any(|a| a.eq_ignore_ascii_case(flag));
         if has("--preview-track-prompt") {
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let _ = cx.update(crate::recording::preview_track_prompt);
+                cx.update(crate::recording::preview_track_prompt);
             })
             .detach();
         }
@@ -160,7 +193,7 @@ pub fn init(
         // what a recording costs. Stopped by killing the process.
         if has("--bench-video") {
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     let p = win::primary_monitor_bounds();
                     let rect = win::PxRect { left: p.left, top: p.top, right: p.left + 1920, bottom: p.top + 1080 };
                     crate::recording::start_video(cx, rect, None);
@@ -173,9 +206,9 @@ pub fn init(
         if has("--bench-cycles") {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 for _ in 0..8 {
-                    let _ = cx.update(|cx| capture(cx, "bench"));
+                    cx.update(|cx| capture(cx, "bench"));
                     cx.background_executor().timer(Duration::from_secs(3)).await;
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         if let Some(h) = cx.global::<ReshotApp>().overlay {
                             let _ = h.update(cx, |o, window, cx| o.bench_close(window, cx));
                         }
@@ -193,21 +226,18 @@ pub fn init(
                 let wait = || Duration::from_secs(5);
                 cx.background_executor().timer(wait()).await;
                 log::info!("Bench: step 1, capture only.");
-                let service = cx.update(|cx| cx.global::<ReshotApp>().capture.clone()).ok();
-                if let Some(service) = service {
-                    let frame = cx.background_executor().spawn(async move { service.snapshot_all_monitors() }).await;
-                    drop(frame);
-                }
+                let service = cx.update(|cx| cx.global::<ReshotApp>().capture.clone());
+                drop(cx.background_executor().spawn(async move { service.snapshot_all_monitors() }).await);
                 cx.background_executor().timer(wait()).await;
                 log::info!("Bench: step 2, font catalogue.");
                 reshot_core::fonts::warmup();
                 cx.background_executor().timer(wait()).await;
                 for n in 3..6 {
                     log::info!("Bench: step {n}, overlay open.");
-                    let _ = cx.update(|cx| capture(cx, "bench"));
+                    cx.update(|cx| capture(cx, "bench"));
                     cx.background_executor().timer(wait()).await;
                     log::info!("Bench: step {n}, overlay closed.");
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         if let Some(h) = cx.global::<ReshotApp>().overlay {
                             let _ = h.update(cx, |o, window, cx| o.bench_close(window, cx));
                         }
@@ -220,52 +250,36 @@ pub fn init(
         }
         if has("--bench-audio") {
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let _ = cx.update(crate::recording::toggle_audio_from_settings);
+                cx.update(crate::recording::toggle_audio_from_settings);
             })
             .detach();
         }
         if has("--preview-recording-hud") {
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let _ = cx.update(crate::recording::preview_recording_hud);
+                cx.update(|cx| crate::recording::preview_recording_hud(cx, true));
             })
             .detach();
         }
         if has("--preview-update") {
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let _ = cx.update(crate::updater::preview);
+                cx.update(crate::updater::preview);
             })
             .detach();
         }
         if has("--preview-radial") {
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let _ = cx.update(|cx| crate::radial::open(cx, 0));
+                cx.update(|cx| crate::radial::open(cx, 0));
             })
             .detach();
         }
     }
     if let Some(tab) = settings_now {
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let _ = cx.update(|cx| crate::settings_window::open_tab(cx, &tab));
+            cx.update(|cx| crate::settings_window::open_tab(cx, &tab));
         })
         .detach();
     }
     log::info!("UI started.");
-}
-
-fn open_anchor(cx: &mut App) {
-    let mut opts = winutil::popup_options(winutil::logical(win::PxRect { left: -32000, top: -32000, right: -31999, bottom: -31999 }, 1.0), false);
-    opts.show = false;
-    if let Err(e) = cx.open_window(opts, |_, cx| cx.new(|_| Anchor)) {
-        log::error!("Startup: could not open the anchor window: {e}");
-    }
-}
-
-struct Anchor;
-
-impl gpui::Render for Anchor {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
-        gpui::Empty
-    }
 }
 
 impl ReshotApp {
@@ -304,6 +318,7 @@ fn on_hotkey(cx: &mut App) {
     }
     let recording = crate::recording::is_active(cx);
     let app = cx.global::<ReshotApp>();
+    let hold_detecting = app.hold_detecting;
     // Logged before every guard below: each is a silent return, and this line tells "the
     // hotkey never arrived" apart from "it arrived and was swallowed".
     log::info!(
@@ -316,21 +331,13 @@ fn on_hotkey(cx: &mut App) {
         crate::recording::stop(cx);
         return;
     }
-    if let Some(overlay) = app.overlay {
-        // The overlay is already up: pull it back in front. A game that took the foreground
-        // back is exactly when the user presses again.
-        let _ = overlay.update(cx, |_, window, _| {
-            if let Some(h) = winutil::hwnd(window) {
-                win::force_foreground(h, true);
-            }
-            window.activate_window();
-        });
+    // The overlay is already up: pull it back in front. A game that took the foreground back is
+    // exactly when the user presses again.
+    if bring_overlay_back(cx, true) || hold_detecting {
         return;
     }
-    if app.hold_detecting {
-        return;
-    }
-    let vk = app.main_vk;
+    let app = cx.global::<ReshotApp>();
+    let (vk, service) = (app.main_vk, app.capture.clone());
     if vk == 0 {
         capture(cx, "hotkey");
         return;
@@ -344,6 +351,8 @@ fn on_hotkey(cx: &mut App) {
     // Nothing is captured until the press is known to be a tap: opening a capture session
     // takes the cursor off its hardware plane, one visible blink, and a hold never needs
     // a frame at all.
+    // The graphics device can be made meanwhile, though: that shows nowhere.
+    cx.background_spawn(async move { service.prepare() }).detach();
     let started = Instant::now();
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
@@ -353,7 +362,7 @@ fn on_hotkey(cx: &mut App) {
             if down && !held {
                 continue;
             }
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 let app = cx.global_mut::<ReshotApp>();
                 if app.press_generation != generation {
                     return; // superseded by a newer press; that one owns the outcome
@@ -361,6 +370,8 @@ fn on_hotkey(cx: &mut App) {
                 app.hold_detecting = false;
                 if down {
                     log::info!("Hotkey held: radial menu.");
+                    let service = app.capture.clone();
+                    cx.background_executor().spawn(async move { service.discard_prepared() }).detach();
                     crate::radial::open(cx, vk);
                 } else {
                     capture(cx, "hotkey tap");
@@ -382,17 +393,11 @@ pub fn capture(cx: &mut App, source: &'static str) {
         crate::recording::stop(cx);
         return;
     }
-    let app = cx.global_mut::<ReshotApp>();
-    if let Some(overlay) = app.overlay {
-        // Already up: bring it back in front instead of starting a second session.
-        if let Ok(Some(h)) = overlay.update(cx, |_, window, _| winutil::hwnd(window)) {
-            let raw = h.0 as isize;
-            winutil::after_update(cx, move || {
-                win::force_foreground(win::hwnd(raw), false);
-            });
-        }
+    // Already up: bring it back in front instead of starting a second session.
+    if bring_overlay_back(cx, false) {
         return;
     }
+    let app = cx.global_mut::<ReshotApp>();
     if !app.session.try_transition(SessionState::Capturing) {
         return;
     }
@@ -403,7 +408,7 @@ pub fn capture(cx: &mut App, source: &'static str) {
     let started = Instant::now();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let result = cx.background_executor().spawn(async move { service.snapshot_all_monitors() }).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let app = cx.global_mut::<ReshotApp>();
             if app.capture_generation != generation {
                 log::info!("Capture: dropped a superseded frame.");
@@ -433,7 +438,34 @@ pub fn capture(cx: &mut App, source: &'static str) {
     .detach();
 }
 
-pub fn overlay_closed(cx: &mut App) {
+/// Puts an open overlay back in front; `false` when none is open.
+fn bring_overlay_back(cx: &mut App, invasive: bool) -> bool {
+    let Some(overlay) = cx.global::<ReshotApp>().overlay else { return false };
+    let Ok(hwnd) = overlay.update(cx, |_, window, _| {
+        window.activate_window();
+        winutil::hwnd(window)
+    }) else {
+        log::warn!("Overlay: its window is gone; starting anew.");
+        overlay_closed(cx);
+        return false;
+    };
+    if let Some(raw) = hwnd.map(|h| h.0 as isize) {
+        winutil::after_update(cx, move || {
+            win::force_foreground(win::hwnd(raw), invasive);
+        });
+    }
+    true
+}
+
+/// A window has closed, by whatever way: Escape, an export, Alt+F4. If it was the overlay, the
+/// next press of the hotkey may open another.
+fn on_window_closed(cx: &mut App, window: gpui_kit::WindowId) {
+    if cx.global::<ReshotApp>().overlay.is_some_and(|o| o.window_id() == window) {
+        overlay_closed(cx);
+    }
+}
+
+fn overlay_closed(cx: &mut App) {
     let app = cx.global_mut::<ReshotApp>();
     app.overlay = None;
     app.session.reset();
@@ -486,7 +518,7 @@ pub fn apply_settings(cx: &mut App, updated: AppSettings) {
             return;
         }
         // The checkbox must not claim something Windows never agreed to.
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let app = cx.global_mut::<ReshotApp>();
             app.settings.current_mut().autostart_elevated = elevated;
             app.settings.save();

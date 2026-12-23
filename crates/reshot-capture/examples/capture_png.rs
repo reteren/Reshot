@@ -10,7 +10,7 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| PathBuf::from("capture.png"));
     let frame = ScreenCaptureService::new().snapshot_all_monitors()?;
     let mut rgba = frame.pixels_bgra;
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let mut encoder = png::Encoder::new(

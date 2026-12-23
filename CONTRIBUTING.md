@@ -3,7 +3,8 @@
 ## What you need
 
 - Windows 10 2004+ x64
-- [Rust](https://rustup.rs/) 1.90 or newer with the MSVC toolchain
+- [Rust](https://rustup.rs/) with the MSVC toolchain. `rust-toolchain.toml` names the version, and
+  rustup installs it on the first build
 
 Skia comes prebuilt through `skia-safe`, so no LLVM or ninja is needed as long as no extra
 Skia features are enabled.
@@ -16,6 +17,20 @@ cargo run -p reshot -- --settings=info    # open the settings window on a tab
 cargo run -p reshot -- --preview-tray-menu # inspect the native tray menu without starting gpui (debug only)
 cargo run -p reshot -- --preview-update   # the update offer with a made-up release (debug only)
 ```
+
+`--stand` (debug only) draws a window without showing it, sends it input and writes a picture or
+times it. It touches no tray, hotkeys, settings or cursor, so it runs next to an installed copy:
+
+```powershell
+cargo run -p reshot -- --stand overlay drag:200,150,900,650 key:8 click:300,300 type:Hello shot:out.png
+cargo run -p reshot -- --stand settings:info --lang=ru shot:out.png
+cargo run -p reshot --profile release-dev -- --stand overlay:3840x2160 drag:100,100,3000,2000 key:2 down:300,300 bench:300,300,2900,1900,240
+```
+
+The scenes and steps are listed at the top of `crates/reshot/src/stand.rs`.
+
+Windows are drawn with GPUI through `gpui-kit`, over a patched copy in `third_party`; read
+[third_party/RESHOT.md](third_party/RESHOT.md) before you touch or update it.
 
 Debug builds never check for updates on their own. With `RESHOT_UPDATE_PRETEND=1.4.2` set they
 act as that version against the real latest release, two seconds after launch. A developer copy

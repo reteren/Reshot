@@ -1,6 +1,6 @@
 //! Click-through bracket window, in physical virtual-desktop coordinates.
 
-use gpui::{
+use gpui_kit::{
     App, AppContext, Context, IntoElement, ParentElement, Render, Styled, Window, WindowHandle,
     div, px, rgb,
 };
@@ -19,7 +19,7 @@ const THICK: f32 = 4.0;
 pub(super) struct CornerWindow {
     width: f32,
     height: f32,
-    color: gpui::Rgba,
+    color: gpui_kit::Rgba,
 }
 
 impl CornerWindow {
@@ -36,7 +36,7 @@ impl CornerWindow {
         let mut color = parse_color(color);
         color.a *= opacity.clamp(0.0, 1.0) as f32;
         let handle = cx
-            .open_window(
+            .open_window_sync(
                 winutil::popup_options(winutil::logical(rect, scale), false),
                 |_, cx| {
                     cx.new(|_| Self {
@@ -76,8 +76,7 @@ pub(super) fn prepare_visual_window(cx: &App, hwnd: HWND, rect: PxRect) {
                     | WS_EX_NOACTIVATE.0 as i32,
             );
         }
-        // No `win::no_frame` here: the system frame's thin outline and shadow around the
-        // recorded area are wanted.
+        win::no_frame(hwnd);
         win::place_topmost(hwnd, rect);
         // Debug builds: RESHOT_PREVIEW_CAPTURABLE leaves them in screenshots, to look at.
         if !(cfg!(debug_assertions) && std::env::var_os("RESHOT_PREVIEW_CAPTURABLE").is_some()) {
@@ -119,7 +118,7 @@ impl Render for CornerWindow {
     }
 }
 
-fn parse_color(hex: &str) -> gpui::Rgba {
+fn parse_color(hex: &str) -> gpui_kit::Rgba {
     let hex = hex.trim().trim_start_matches('#');
     match hex.len() {
         6 => u32::from_str_radix(hex, 16)

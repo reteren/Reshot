@@ -4,9 +4,9 @@ mod view;
 pub(crate) mod vgui;
 
 use crate::{app::ReshotApp, winutil};
-use gpui::{
+use gpui_kit::{
     App, AppContext, AsyncApp, Bounds, Context, FocusHandle, Global, KeyDownEvent, Pixels, Point,
-    ScrollHandle, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    ScrollHandle, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 use reshot_core::hotkey::HotkeyDefinition;
 use reshot_core::i18n::{self, tr};
@@ -141,6 +141,8 @@ pub struct SettingsWindow {
     mics: Vec<(String, String)>,
     status: String,
     last_print_screen: bool,
+    /// See [`Self::watch_print_screen`]; a new one ends the old one.
+    print_screen_watch: Task<()>,
     slider_bounds: [Rc<Cell<Bounds<Pixels>>>; 4],
     /// The Info tab's two independently scrolling columns.
     scroll: [ScrollHandle; 2],
@@ -193,8 +195,8 @@ pub fn open(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(winutil::logical(rect, scale))),
         titlebar: None,
-        focus: true,
-        show: true,
+        focus: !winutil::on_stand(),
+        show: !winutil::on_stand(),
         kind: WindowKind::Normal,
         is_movable: true,
         is_resizable: false,
@@ -210,11 +212,10 @@ pub fn open(cx: &mut App) {
         .path()
         .display()
         .to_string();
-    let mics = reshot_recording::list_microphones();
-    let handle = match cx.open_window(options, |window, cx| {
+    let handle = match cx.open_window_sync(options, |window, cx| {
         cx.new(|cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             cx.on_release(|_: &mut SettingsWindow, cx| {
                 if cx.has_global::<SettingsState>() {
                     cx.global_mut::<SettingsState>().handle = None;
@@ -233,9 +234,10 @@ pub fn open(cx: &mut App) {
                 select_all: false,
                 popover: None,
                 slider: None,
-                mics,
+                mics: Vec::new(),
                 status: String::new(),
                 last_print_screen: false,
+                print_screen_watch: Task::ready(()),
                 slider_bounds: Default::default(),
                 scroll: Default::default(),
                 scroll_overflow: Default::default(),
@@ -257,22 +259,15 @@ pub fn open(cx: &mut App) {
             win::force_foreground(win::hwnd(raw), false);
         });
     }
+    // Asking Windows for the devices takes tens of milliseconds, more with Bluetooth ones.
     cx.spawn(async move |cx: &mut AsyncApp| {
-        loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(50))
-                .await;
-            let alive = cx
-                .update(|cx| {
-                    handle
-                        .update(cx, |this, _, cx| this.poll_print_screen(cx))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false);
-            if !alive {
-                break;
-            }
-        }
+        let mics = cx.background_spawn(async { reshot_recording::list_microphones() }).await;
+        cx.update(|cx| {
+            let _ = handle.update(cx, |this, _, cx| {
+                this.mics = mics;
+                cx.notify();
+            });
+        });
     })
     .detach();
 }
@@ -280,8 +275,23 @@ pub fn open(cx: &mut App) {
 impl SettingsWindow {
     fn set_field(&mut self, field: Option<Field>, cx: &mut Context<Self>) {
         self.field = field;
-        cx.global_mut::<SettingsState>().capturing_hotkey =
-            matches!(field, Some(Field::Hotkey | Field::AudioHotkey));
+        let capturing = matches!(field, Some(Field::Hotkey | Field::AudioHotkey));
+        let was = std::mem::replace(&mut cx.global_mut::<SettingsState>().capturing_hotkey, capturing);
+        if capturing && !was {
+            self.watch_print_screen(cx);
+        }
+    }
+
+    /// Windows sends no key press for PrtScn, so it is polled while a hotkey is being recorded.
+    fn watch_print_screen(&mut self, cx: &mut Context<Self>) {
+        self.print_screen_watch = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if !this.update(cx, |this, cx| this.poll_print_screen(cx)).unwrap_or(false) {
+                    break;
+                }
+            }
+        });
     }
     fn dirty(&self) -> bool {
         self.draft != self.saved
@@ -298,9 +308,11 @@ impl SettingsWindow {
         window.remove_window();
     }
     fn poll_print_screen(&mut self, cx: &mut Context<Self>) -> bool {
-        let focused = is_capturing_hotkey(cx)
-            && matches!(self.field, Some(Field::Hotkey | Field::AudioHotkey));
-        let down = focused && win::is_key_down(VK_SNAPSHOT.0 as u32);
+        if !is_capturing_hotkey(cx) {
+            self.last_print_screen = false;
+            return false;
+        }
+        let down = win::is_key_down(VK_SNAPSHOT.0 as u32);
         if down && !self.last_print_screen {
             let mut parts = Vec::new();
             if win::is_key_down(VK_CONTROL.0 as u32) {
@@ -523,7 +535,7 @@ impl SettingsWindow {
                     self.select_all = true;
                     cx.notify();
                 }
-                "c" => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+                "c" => cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text)),
                 "v" => {
                     if let Some(paste) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         let paste = paste.replace(['\r', '\n'], "");

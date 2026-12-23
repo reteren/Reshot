@@ -6,6 +6,11 @@
 //! sits on a screen edge. The subclass rewrites mouse message coordinates in place for gpui,
 //! keeps the frozen system cursor on `IDC_ARROW`, and shares the virtual position so the
 //! overlay can draw a cursor visible only on the physical monitor.
+//!
+//! The clip is not ours alone: Windows drops it when the foreground changes, and a game or a
+//! browser losing the focus clears it for everyone, sometimes after we have set it. Raw input
+//! keeps coming all the same, so the virtual and the real cursor would move together. Every
+//! mouse message therefore checks that the lock still holds and puts it back if it does not.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -16,12 +21,12 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, MOUSE_VIRTUAL_DESKTOP, RAWINPUT, RAWINPUTDEVICE,
-    RAWINPUTDEVICE_FLAGS, RAWINPUTHEADER, RID_INPUT, RIDEV_REMOVE, RIM_TYPEMOUSE, RegisterRawInputDevices,
+    RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ClipCursor, GetForegroundWindow, IDC_ARROW, IsWindowVisible, LoadCursorW, SPI_GETMOUSESPEED,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetCursorPos, SystemParametersInfoW, WA_INACTIVE, WM_ACTIVATE,
+    ClipCursor, GetClipCursor, GetForegroundWindow, IDC_ARROW, IsWindowVisible, LoadCursorW, SPI_GETMOUSESPEED,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetCursor, SetCursorPos, SystemParametersInfoW, WA_INACTIVE, WM_ACTIVATE, WM_APP,
     WM_ENABLE, WM_INPUT, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
     WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
     WM_RBUTTONUP, WM_SETCURSOR, WM_SHOWWINDOW, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -30,6 +35,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::win::{self, PxRect};
 
 const SUBCLASS_ID: usize = 0x5245_5348;
+/// Asks the subclass to freeze the cursor now, whatever happened before ([`engage`]).
+const WM_ENGAGE: u32 = WM_APP + 0x52;
 const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
 const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
 // Win32 MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2.
@@ -42,6 +49,8 @@ pub struct VirtualCursor {
     anchor_x: AtomicI32,
     anchor_y: AtomicI32,
     active: AtomicBool,
+    /// Whether losing the lock has been logged for this overlay already.
+    slipped: AtomicBool,
 }
 
 impl VirtualCursor {
@@ -52,6 +61,7 @@ impl VirtualCursor {
             anchor_x: AtomicI32::new(ax),
             anchor_y: AtomicI32::new(ay),
             active: AtomicBool::new(true),
+            slipped: AtomicBool::new(false),
         }
     }
 
@@ -79,11 +89,21 @@ impl VirtualCursor {
         self.anchor_y.store(y, Ordering::Release);
     }
 
-    /// Re-asserts the 1x1 `ClipCursor` lock at the freeze anchor while active. Used after
-    /// `force_foreground` and in the fullscreen-game hold loop so the clip is not dropped.
-    pub fn reapply_clip(&self) {
-        if self.is_active() {
-            lock_clip(self.anchor());
+    /// Puts the lock back if something took it away, while the freeze is on.
+    fn hold(&self) {
+        if !self.is_active() {
+            return;
+        }
+        let anchor = self.anchor();
+        let mut clip = RECT::default();
+        // SAFETY: `clip` is a valid out-parameter.
+        let clip = unsafe { GetClipCursor(&mut clip) }.is_ok().then_some(clip);
+        if clip == Some(lock_rect(anchor)) && win::cursor_pos() == anchor {
+            return;
+        }
+        lock_clip(anchor);
+        if !self.slipped.swap(true, Ordering::AcqRel) {
+            log::info!("Cursor freeze: the lock was taken away and is back on.");
         }
     }
 
@@ -170,7 +190,7 @@ impl FreezeState {
 
     fn relock(&mut self) {
         if self.shared.is_active() {
-            self.shared.reapply_clip();
+            self.shared.hold();
             return;
         }
         let anchor = clamp_point(win::cursor_pos(), self.bounds);
@@ -209,7 +229,9 @@ pub fn install(hwnd: HWND, bounds: PxRect) -> Option<Arc<VirtualCursor>> {
         let device = RAWINPUTDEVICE {
             usUsagePage: HID_USAGE_PAGE_GENERIC,
             usUsage: HID_USAGE_GENERIC_MOUSE,
-            dwFlags: RAWINPUTDEVICE_FLAGS(0),
+            // Also while another window has the foreground: over a stubborn game the overlay may be
+            // up and frozen before it is the foreground window, and the pointer must not be stuck.
+            dwFlags: RIDEV_INPUTSINK,
             hwndTarget: hwnd,
         };
         if let Err(e) = RegisterRawInputDevices(&[device], std::mem::size_of::<RAWINPUTDEVICE>() as u32) {
@@ -224,6 +246,15 @@ pub fn install(hwnd: HWND, bounds: PxRect) -> Option<Arc<VirtualCursor>> {
         }
     }
     Some(shared)
+}
+
+/// Makes sure the cursor is frozen, once the overlay is up and has the foreground: the messages
+/// of showing and activating a window come in no fixed order, and one of them may have let go.
+pub fn engage(hwnd: HWND) {
+    // SAFETY: a message to our own window; without the subclass it is ignored.
+    unsafe {
+        SendMessageW(hwnd, WM_ENGAGE, None, None);
+    }
 }
 
 unsafe extern "system" fn proc(
@@ -263,11 +294,17 @@ unsafe extern "system" fn proc(
             }
             WM_ACTIVATE => {
                 let active = (wp.0 & 0xffff) as u32 != WA_INACTIVE;
-                if active && IsWindowVisible(hwnd).as_bool() && IsWindowEnabled(hwnd).as_bool() {
-                    (*state_ptr).relock();
-                } else {
+                if !active || !IsWindowEnabled(hwnd).as_bool() {
                     (*state_ptr).unlock();
+                } else if IsWindowVisible(hwnd).as_bool() {
+                    (*state_ptr).relock();
                 }
+            }
+            WM_ENGAGE => {
+                if IsWindowVisible(hwnd).as_bool() && IsWindowEnabled(hwnd).as_bool() {
+                    (*state_ptr).relock();
+                }
+                return LRESULT(0);
             }
             WM_ENABLE => {
                 if wp.0 == 0 {
@@ -292,6 +329,7 @@ unsafe extern "system" fn proc(
                 let move_event = {
                     let state = &mut *state_ptr;
                     if state.shared.is_active() && IsWindowEnabled(hwnd).as_bool() {
+                        state.shared.hold();
                         read_raw_mouse(lp).and_then(|mouse| {
                             let next = if (mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0) != 0 {
                                 let area = if (mouse.usFlags.0 & MOUSE_VIRTUAL_DESKTOP.0) != 0 {
@@ -331,6 +369,7 @@ unsafe extern "system" fn proc(
                 let rewritten = {
                     let state = &mut *state_ptr;
                     if state.shared.is_active() && IsWindowEnabled(hwnd).as_bool() {
+                        state.shared.hold();
                         state.buttons = (wp.0 as u32) & BUTTON_MASK;
                         Some(state.last_px)
                     } else {
@@ -386,8 +425,12 @@ unsafe fn unregister_raw_mouse() {
     let _ = unsafe { RegisterRawInputDevices(&[remove], std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
+fn lock_rect(anchor: (i32, i32)) -> RECT {
+    RECT { left: anchor.0, top: anchor.1, right: anchor.0 + 1, bottom: anchor.1 + 1 }
+}
+
 fn lock_clip(anchor: (i32, i32)) {
-    let rect = RECT { left: anchor.0, top: anchor.1, right: anchor.0 + 1, bottom: anchor.1 + 1 };
+    let rect = lock_rect(anchor);
     // SAFETY: plain Win32 cursor confinement to the single freeze pixel.
     unsafe {
         let _ = SetCursorPos(anchor.0, anchor.1);
@@ -584,6 +627,19 @@ mod tests {
             let sc_lp = LPARAM(((WM_MOUSEMOVE << 16) | (HTCLIENT & 0xffff)) as isize);
             assert_eq!(SendMessageW(hwnd, WM_SETCURSOR, Some(WPARAM(hwnd.0 as usize)), Some(sc_lp)).0, 1);
             assert_eq!(GetCursor(), arrow);
+
+            // Another program clears the clip and the real cursor gets away: the next mouse
+            // message brings it back, and the virtual one stays where it was.
+            let anchor = vc.anchor();
+            let _ = ClipCursor(None);
+            if SetCursorPos(anchor.0 + 3, anchor.1).is_ok() {
+                let _ = SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0)));
+                let mut clip = RECT::default();
+                GetClipCursor(&mut clip).unwrap();
+                assert_eq!(clip, lock_rect(anchor));
+                assert_eq!(win::cursor_pos(), anchor);
+                assert_eq!(vc.position(), anchor);
+            }
 
             // Click & wheel messages arriving with dummy coordinates get rewritten to the virtual pos.
             let pos = vc.position();

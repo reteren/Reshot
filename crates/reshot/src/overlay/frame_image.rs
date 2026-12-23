@@ -4,10 +4,16 @@
 
 use std::sync::Arc;
 
-use gpui::RenderImage;
+use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
 use reshot_capture::CapturedFrame;
-use smallvec::SmallVec;
+use smallvec::smallvec;
+
+/// The image itself, not a copy: `SmallVec::from_elem` clones what it is given, 33 MB for a
+/// desktop.
+fn one_frame(image: RgbaImage) -> Arc<RenderImage> {
+    Arc::new(RenderImage::new(smallvec![Frame::new(image)]))
+}
 
 pub fn from_bgra(width: u32, height: u32, stride: usize, bgra: &[u8]) -> Arc<RenderImage> {
     let row = width as usize * 4;
@@ -21,7 +27,7 @@ pub fn from_bgra(width: u32, height: u32, stride: usize, bgra: &[u8]) -> Arc<Ren
         v
     };
     let image = RgbaImage::from_raw(width, height, buf).expect("buffer matches the image size");
-    Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(image), 1)))
+    one_frame(image)
 }
 
 /// [`from_bgra`] for premultiplied pixels. Handed over as they are, every partly
@@ -35,7 +41,7 @@ pub fn from_premultiplied_bgra(width: u32, height: u32, stride: usize, bgra: &[u
         buf.extend_from_slice(&bgra[y * stride..y * stride + row]);
     }
     let table = unpremultiply_table();
-    for px in buf.chunks_exact_mut(4) {
+    for px in buf.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a != 0 && a != 255 {
             let row = &table[a as usize];
@@ -45,12 +51,9 @@ pub fn from_premultiplied_bgra(width: u32, height: u32, stride: usize, bgra: &[u
         }
     }
     let image = RgbaImage::from_raw(width, height, buf).expect("buffer matches the image size");
-    Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(image), 1)))
+    one_frame(image)
 }
 
-/// Takes the frame's pixels over when its rows are packed, as a capture's always are: the
-/// frame is dropped right after, and copying a 4480x1440 desktop once more costs a 25 MB
-/// allocation and several milliseconds before the overlay can appear.
 /// `[alpha][channel]` → the straight channel, `(c * 255 + a / 2) / a` capped at 255. This runs
 /// for every partly transparent pixel of every re-uploaded tile while drawing, and a soft brush
 /// leaves many; a lookup is cheaper than three divisions per pixel.
@@ -67,6 +70,9 @@ fn unpremultiply_table() -> &'static [[u8; 256]; 256] {
     &TABLE
 }
 
+/// Takes the frame's pixels over when its rows are packed, as a capture's always are: the
+/// frame is dropped right after, and copying a 4480x1440 desktop once more costs a 25 MB
+/// allocation and several milliseconds before the overlay can appear.
 pub fn render_image(frame: &mut CapturedFrame) -> Arc<RenderImage> {
     let (width, height) = (frame.width, frame.height);
     let len = width as usize * 4 * height as usize;
@@ -76,7 +82,7 @@ pub fn render_image(frame: &mut CapturedFrame) -> Arc<RenderImage> {
     let mut buf = std::mem::take(&mut frame.pixels_bgra);
     buf.truncate(len);
     let image = RgbaImage::from_raw(width, height, buf).expect("buffer matches the image size");
-    Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(image), 1)))
+    one_frame(image)
 }
 
 #[cfg(test)]

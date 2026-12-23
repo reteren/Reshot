@@ -35,33 +35,21 @@ impl ImageFormat {
     }
 }
 
-/// Premultiplied tight BGRA pixels that can cross threads (skia bitmaps cannot).
-#[derive(Clone)]
-pub struct Raster {
-    pub width: i32,
-    pub height: i32,
-    pub bgra: Vec<u8>,
-}
+/// A finished picture that can be handed to another thread.
+pub struct Raster(Bitmap);
+
+// SAFETY: a skia bitmap is bound to no thread; it only must not be shared between them, and
+// `new` takes the only handle to these pixels over.
+unsafe impl Send for Raster {}
 
 impl Raster {
-    pub fn from_bitmap(b: &Bitmap) -> Self {
-        let (w, h) = (b.width(), b.height());
-        let row = w as usize * 4;
-        let rb = b.row_bytes();
-        let src = document::pixels(b);
-        let mut bgra = Vec::with_capacity(row * h as usize);
-        for y in 0..h as usize {
-            bgra.extend_from_slice(&src[y * rb..y * rb + row]);
-        }
-        Self {
-            width: w,
-            height: h,
-            bgra,
-        }
+    /// `bitmap` must not share its pixels with another one.
+    fn new(bitmap: Bitmap) -> Self {
+        Self(bitmap)
     }
 
-    pub fn to_bitmap(&self) -> Bitmap {
-        bitmap_from_bgra(self.width, self.height, self.width as usize * 4, &self.bgra)
+    pub fn into_bitmap(self) -> Bitmap {
+        self.0
     }
 }
 
@@ -77,6 +65,11 @@ pub fn bitmap_from_bgra(width: i32, height: i32, stride: usize, bgra: &[u8]) -> 
     b
 }
 
+/// [`bitmap_from_bgra`] for a copy that is made on another thread.
+pub fn raster_from_bgra(width: i32, height: i32, stride: usize, bgra: &[u8]) -> Raster {
+    Raster::new(bitmap_from_bgra(width, height, stride, bgra))
+}
+
 /// Crops `region` out of base + document, keeping only what lies inside `shape` (given in
 /// frame coordinates); everything else is transparent. `shape = None` keeps the whole rect.
 pub fn crop_masked(
@@ -84,18 +77,18 @@ pub fn crop_masked(
     doc: &CaptureDocument,
     region: IRect,
     shape: Option<&Path>,
-) -> Bitmap {
+) -> Raster {
     // Composited at the region's size, then drawn once through the shape, so the anti-aliased
     // edge of the shape is applied to the finished pixels exactly once.
     let composite = doc.render_composite_region(base, region);
-    let Some(p) = shape else { return composite };
+    let Some(p) = shape else { return Raster::new(composite) };
     let mut out = document::new_bitmap(region.width().max(1), region.height().max(1));
     document::with_canvas(&mut out, |c| {
         c.translate((-region.left as f32, -region.top as f32));
         c.clip_path(p, None, true);
-        c.draw_image(composite.as_image(), (region.left, region.top), None);
+        c.draw_image(document::into_image(composite), (region.left, region.top), None);
     });
-    out
+    Raster::new(out)
 }
 
 /// Encodes a bitmap. `quality` (1..100) applies to JPG and WebP. JPG has no alpha, so
@@ -120,7 +113,7 @@ pub fn encode(bitmap: &Bitmap, format: ImageFormat, quality: i32) -> Option<Vec<
         // configured quality, alpha kept, as the C# build produced.
         ImageFormat::Webp => {
             let mut rgba = to_unpremul_bgra(bitmap);
-            for px in rgba.chunks_exact_mut(4) {
+            for px in rgba.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
             let encoded =
@@ -131,6 +124,16 @@ pub fn encode(bitmap: &Bitmap, format: ImageFormat, quality: i32) -> Option<Vec<
         }
     };
     ok.then_some(data)
+}
+
+/// A PNG made in a fraction of the time, for the clipboard: the next `Ctrl+V` may come at once,
+/// and how large the picture is there does not matter.
+pub fn encode_quickly(bitmap: &Bitmap) -> Option<Vec<u8>> {
+    let mut options = png_encoder::Options::default();
+    options.z_lib_level = 1;
+    options.filter_flags = png_encoder::FilterFlag::SUB;
+    let mut data = Vec::new();
+    png_encoder::encode(bitmap.pixmap(), &mut data, &options).then_some(data)
 }
 
 /// The bitmap scaled down, keeping its aspect ratio, so neither side exceeds `max_side`; a
@@ -205,7 +208,7 @@ mod tests {
         base.erase_color(Color::RED);
         let doc = CaptureDocument::new(40, 40);
         let oval = Path::oval(Rect::from_ltrb(10.0, 10.0, 30.0, 30.0), None);
-        let out = crop_masked(&base, &doc, IRect::from_ltrb(10, 10, 30, 30), Some(&oval));
+        let out = crop_masked(&base, &doc, IRect::from_ltrb(10, 10, 30, 30), Some(&oval)).into_bitmap();
         let px = |x: usize, y: usize| {
             let i = y * out.row_bytes() + x * 4;
             document::pixels(&out)[i + 3]
@@ -225,6 +228,26 @@ mod tests {
         assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
         let webp = encode(&b, ImageFormat::Webp, 90).unwrap();
         assert_eq!(&webp[8..12], b"WEBP");
+    }
+
+    #[test]
+    fn a_quick_png_holds_the_same_pixels() {
+        let mut b = document::new_bitmap(64, 48);
+        document::with_canvas(&mut b, |c| {
+            let mut p = skia_safe::Paint::default();
+            p.set_anti_alias(true);
+            p.set_color(Color::from_argb(200, 30, 140, 250));
+            c.draw_circle((30.0, 20.0), 17.3, &p);
+        });
+        let decode = |png: &[u8]| {
+            let image = skia_safe::Image::from_encoded(skia_safe::Data::new_copy(png)).unwrap();
+            let mut out = document::new_bitmap(image.width(), image.height());
+            document::with_canvas(&mut out, |c| {
+                c.draw_image(&image, (0, 0), None);
+            });
+            document::pixels(&out).to_vec()
+        };
+        assert_eq!(decode(&encode_quickly(&b).unwrap()), decode(&encode(&b, ImageFormat::Png, 100).unwrap()));
     }
 
     #[test]

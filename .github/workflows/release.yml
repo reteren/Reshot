@@ -20,7 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      # The version of rust-toolchain.toml, which cargo follows whatever is installed here.
+      - uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Cache Rust build
         uses: actions/cache@v4

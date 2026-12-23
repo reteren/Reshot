@@ -13,6 +13,7 @@ use std::sync::{LazyLock, OnceLock};
 
 /// Family used when none is chosen, or the chosen one is not installed.
 pub const DEFAULT_FAMILY: &str = "Segoe UI";
+const EMOJI_FAMILY: &str = "Segoe UI Emoji";
 
 // The two ends of the Cyrillic block. A family carrying both effectively always carries the
 // whole alphabet, and two probes keep the catalogue build cheap.
@@ -23,10 +24,8 @@ const CYRILLIC_SMALL_YA: char = '\u{044F}';
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontEntry {
     pub family: String,
-    /// False when the family has no Cyrillic glyphs. Skia does not substitute another family
-    /// for missing glyphs, so such a font renders Russian as tofu boxes; the picker dims these
-    /// rows because its own preview (rendered by the UI toolkit, which does substitute) cannot
-    /// be trusted to show the failure.
+    /// False when the family has no Cyrillic glyphs. Russian typed in it comes out in the
+    /// default family ([`fallback`]), so the picker dims these rows.
     pub supports_cyrillic: bool,
 }
 
@@ -72,6 +71,22 @@ pub fn resolve(family: &str) -> Typeface {
         _ => cached(DEFAULT_FAMILY),
     };
     TYPEFACES.lock().entry(key).or_insert(tf).clone()
+}
+
+/// A typeface that has a character the chosen one lacks, as every text field on Windows finds
+/// one: Japanese in a Latin face, an emoji in any. With `emoji` the colour face is asked first.
+pub fn fallback(c: char, emoji: bool) -> Option<Typeface> {
+    type Found = Mutex<HashMap<(char, bool), Option<Typeface>>>;
+    static FOUND: LazyLock<Found> = LazyLock::new(Default::default);
+    if let Some(found) = FOUND.lock().get(&(c, emoji)) {
+        return found.clone();
+    }
+    let family = if emoji { EMOJI_FAMILY } else { DEFAULT_FAMILY };
+    let found = Some(cached(family))
+        .filter(|tf| tf.unichar_to_glyph(c as i32) != 0)
+        .or_else(|| FontMgr::new().match_family_style_character(family, FontStyle::normal(), &[], c as i32));
+    FOUND.lock().insert((c, emoji), found.clone());
+    found
 }
 
 fn cached(family: &str) -> Typeface {

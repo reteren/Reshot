@@ -6,17 +6,26 @@ use skia_safe::{
     Rect,
 };
 
+use std::borrow::Cow;
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::{fonts, soft};
 
 /// Default hardness: a crisp edge until the user softens it.
 pub const DEFAULT_HARDNESS: f32 = 1.0;
+
+/// The size of the Text tool's letters, in frame pixels.
+pub const MIN_FONT: f32 = 8.0;
+pub const MAX_FONT: f32 = 400.0;
 
 /// Brush appearance (SPEC §6.1).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrushSettings {
     /// Opaque RGB; opacity is applied separately.
     pub color: Color,
-    /// Stroke width in physical pixels.
+    /// Stroke width in physical pixels; for the Text tool the size of the letters.
     pub thickness: f32,
     /// 0..1, applied to the whole stroke so overlaps don't darken.
     pub opacity: f32,
@@ -192,9 +201,106 @@ impl VectorObject {
         // p1 is the top-left; the first baseline sits one ascent below it.
         let mut y = self.p1.y - metrics.ascent;
         for line in self.text.split('\n') {
-            canvas.draw_str(line, (self.p1.x, y), &font, &paint);
+            let mut x = self.p1.x;
+            for (font, run) in self.runs(line) {
+                canvas.draw_str(&run, (x, y), &font, &paint);
+                x += font.measure_str(&run, None).0;
+            }
             y += spacing;
         }
+    }
+
+    /// A line cut into stretches of one typeface: the chosen one, and another for the characters
+    /// it lacks. Skia draws a character at a time and joins none, so what only tells others how
+    /// to join (variation selectors, joiners, skin tones) is left out rather than drawn as boxes.
+    fn runs<'a>(&self, line: &'a str) -> Vec<(Font, Cow<'a, str>)> {
+        let font = self.font();
+        let typeface = font.typeface();
+        let has = |c: char| typeface.unichar_to_glyph(c as i32) != 0;
+        if line.chars().all(|c| has(c) && !is_joining(c)) {
+            return vec![(font, Cow::Borrowed(line))];
+        }
+        let mut runs: Vec<(Font, Cow<str>)> = Vec::new();
+        for cluster in line.graphemes(true) {
+            let first = cluster.chars().next();
+            let shown: String = cluster.chars().filter(|c| Some(*c) == first || !is_joining(*c)).collect();
+            let emoji = cluster.contains(EMOJI_STYLE);
+            let other = first.filter(|_| emoji || !shown.chars().all(has)).and_then(|c| fonts::fallback(c, emoji || c as u32 >= 0x1F000));
+            let face = other.unwrap_or_else(|| typeface.clone());
+            match runs.last_mut() {
+                Some((f, run)) if f.typeface().unique_id() == face.unique_id() => run.to_mut().push_str(&shown),
+                _ => runs.push((Font::from_typeface(face, self.font_size), Cow::Owned(shown))),
+            }
+        }
+        runs
+    }
+
+    fn advance(&self, line: &str) -> f32 {
+        self.runs(line).iter().map(|(font, run)| font.measure_str(run, None).0).sum()
+    }
+
+    // ---- Where the letters are ----------------------------------------------------------------
+
+    /// The lines as byte ranges of the text, without their line breaks.
+    pub fn line_ranges(&self) -> Vec<Range<usize>> {
+        let mut start = 0;
+        self.text
+            .split('\n')
+            .map(|line| {
+                let range = start..start + line.len();
+                start = range.end + 1;
+                range
+            })
+            .collect()
+    }
+
+    /// The caret before byte `at`: a box without width, a line high.
+    pub fn caret_rect(&self, at: usize) -> Rect {
+        let lines = self.line_ranges();
+        let row = lines.iter().rposition(|l| l.start <= at).unwrap_or(0);
+        let line = &lines[row];
+        let x = self.p1.x + self.advance(&self.text[line.start..at.min(line.end)]);
+        Rect::from_xywh(x, self.p1.y + row as f32 * self.font().metrics().0, 0.0, self.line_height())
+    }
+
+    /// The boxes a stretch of the text covers, one a line. A line break inside it shows as a
+    /// sliver, so a selected empty line can be seen.
+    pub fn range_rects(&self, range: Range<usize>) -> Vec<Rect> {
+        self.line_ranges()
+            .into_iter()
+            .filter(|line| !range.is_empty() && line.start < range.end && line.end >= range.start)
+            .map(|line| {
+                let mut r = self.caret_rect(range.start.max(line.start));
+                r.right = self.caret_rect(range.end.min(line.end)).left;
+                if range.end > line.end {
+                    r.right += self.font_size * 0.2;
+                }
+                r
+            })
+            .filter(|r| r.width() > 0.0)
+            .collect()
+    }
+
+    /// The gap between two letters nearest to a point.
+    pub fn index_at(&self, p: Point) -> usize {
+        let lines = self.line_ranges();
+        let row = ((p.y - self.p1.y) / self.font().metrics().0).floor().max(0.0) as usize;
+        self.index_in_line(lines[row.min(lines.len() - 1)].clone(), p.x)
+    }
+
+    /// The gap nearest to `x` in one of the lines.
+    pub fn index_in_line(&self, line: Range<usize>, x: f32) -> usize {
+        let text = &self.text[line.clone()];
+        let x = x - self.p1.x;
+        let mut before = 0.0;
+        for (at, cluster) in text.grapheme_indices(true) {
+            let after = self.advance(&text[..at + cluster.len()]);
+            if x < (before + after) / 2.0 {
+                return line.start + at;
+            }
+            before = after;
+        }
+        line.end
     }
 
     fn blur_sigma(&self) -> f32 {
@@ -230,10 +336,7 @@ impl VectorObject {
     fn text_bounds(&self) -> Rect {
         let font = self.font();
         let lines: Vec<&str> = self.text.split('\n').collect();
-        let width = lines
-            .iter()
-            .map(|l| font.measure_str(l, None).0)
-            .fold(0.0f32, f32::max);
+        let width = lines.iter().map(|l| self.advance(l)).fold(0.0f32, f32::max);
         let (spacing, m) = font.metrics();
         let height = (lines.len() - 1) as f32 * spacing + (m.descent - m.ascent);
         // The floor keeps an empty or whitespace-only object grabbable.
@@ -249,6 +352,14 @@ impl VectorObject {
             _ => self.thickness / 2.0 + 2.0,
         }
     }
+}
+
+/// The variation selector that asks for the colour form of a character.
+const EMOJI_STYLE: char = '\u{FE0F}';
+
+/// Characters without a look of their own, which only change or join their neighbours.
+fn is_joining(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}')
 }
 
 #[cfg(test)]
@@ -362,6 +473,27 @@ mod tests {
         let blank = text("Reshot", 32.0, Some("")).compute_bounds();
         assert!((known.width() - unknown.width()).abs() < 1e-3);
         assert!((known.width() - blank.width()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn characters_the_family_lacks_are_drawn_with_another() {
+        let latin = text("Reshot", 32.0, None);
+        assert_eq!(latin.runs(&latin.text).len(), 1);
+        let mixed = text("Hi 日本 😀 ❤\u{FE0F}", 32.0, None);
+        for (font, run) in mixed.runs(&mixed.text) {
+            assert!(run.chars().all(|c| font.unichar_to_glyph(c as i32) != 0), "{run:?} in {}", font.typeface().family_name());
+        }
+    }
+
+    #[test]
+    fn a_selection_covers_its_lines_and_shows_empty_ones() {
+        let o = text("one\n\nthree", 32.0, None);
+        let all = o.range_rects(0..o.text.len());
+        assert_eq!(all.len(), 3);
+        assert!(all[1].width() > 0.0);
+        assert!(all[0].top < all[1].top && all[1].top < all[2].top);
+        assert_eq!(o.range_rects(4..4).len(), 0);
+        assert_eq!(o.range_rects(1..2).len(), 1);
     }
 
     #[test]

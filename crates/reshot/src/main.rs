@@ -10,6 +10,8 @@ mod overlay;
 mod radial;
 mod recording;
 mod settings_window;
+#[cfg(debug_assertions)]
+mod stand;
 mod theme;
 mod updater;
 mod winutil;
@@ -24,6 +26,10 @@ fn main() {
     // speaks the user's language.
     i18n::set_system_languages(reshot_platform::win::preferred_ui_languages());
     i18n::apply("");
+    #[cfg(debug_assertions)]
+    if stand::run() {
+        return;
+    }
     // Refuse unsafe elevated copies before reading user-controlled settings or starting
     // workers. Keep the installation handles pinned for the full application lifetime.
     let _installation = match reshot_platform::security::guard_elevated_startup() {
@@ -113,7 +119,9 @@ fn main() {
     } else { None };
 
     let resident = app::Resident { settings, shell, single, main_vk };
-    gpui::Application::new().with_assets(assets::Assets).run(move |cx| {
+    // A tray utility has no window most of the time: only `app::quit` ends it.
+    gpui_kit::application().with_assets(assets::Assets).with_quit_mode(gpui_kit::QuitMode::Explicit).run(move |cx| {
+        gpui_kit::init(cx);
         app::init(cx, resident, events_rx, initial_event, capture_now, settings_now);
     });
     log::info!("Shutdown complete.");

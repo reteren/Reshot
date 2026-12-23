@@ -2,9 +2,9 @@
 //! the C# window: frozen frame, dim, the editing surface (committed drawings stay visible above
 //! the dim while re-selecting), selection chrome, then the HUD.
 
-use gpui::{
+use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, DispatchPhase, ElementInputHandler, InteractiveElement, IntoElement, KeyDownEvent,
-    KeyUpEvent, ModifiersChangedEvent, MouseButton, ScrollWheelEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
+    KeyUpEvent, ModifiersChangedEvent, MouseButton, ScrollEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
     Styled, Window, canvas, deferred, div, img, point, px, rgb, rgba, size,
 };
 use reshot_core::editor::DrawTool;
@@ -32,8 +32,12 @@ impl Overlay {
         self.logical_cursor_style()
     }
 
+    /// Where the pointer was last seen; drawing tools track it in `cursor`.
+    fn pointer(&self) -> Option<SkPoint> {
+        if self.mode == Mode::Select { self.hover } else { self.cursor }
+    }
+
     fn logical_cursor_style(&self) -> CursorStyle {
-        if self.editor.is_dragging_text() { return CursorStyle::ClosedHand; }
         let handle_cursor = |h: Handle| match h {
             Handle::TopLeft | Handle::BottomRight => CursorStyle::ResizeUpLeftDownRight,
             Handle::TopRight | Handle::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
@@ -45,16 +49,19 @@ impl Overlay {
             Drag::Move(_) => return CursorStyle::OpenHand,
             _ => {}
         }
-        if matches!(self.mode, Mode::Select | Mode::Draw(DrawTool::Text))
-            && self.cursor.or(self.hover).is_some_and(|point| self.editor.hit_text(point).is_some())
-        { return CursorStyle::OpenHand; }
-        // The frame can be grabbed in every mode; drawing tools track the pointer in `cursor`.
-        let pointer = if self.mode == Mode::Select { self.hover } else { self.cursor };
+        let pointer = self.pointer();
+        if let Some(style) = self.text_cursor(pointer) {
+            return style;
+        }
+        // The frame can be grabbed in every mode.
         if !self.editor.is_drawing() && let Some(hit) = pointer.and_then(|p| self.frame_hit(p)) {
             return match hit {
                 FrameHit::Handle(h) => handle_cursor(h),
                 FrameHit::Edge | FrameHit::Committed(_) => CursorStyle::OpenHand,
             };
+        }
+        if matches!(self.mode, Mode::Select | Mode::Draw(DrawTool::Text)) && pointer.is_some_and(|p| self.editor.hit_text(p).is_some()) {
+            return CursorStyle::OpenHand;
         }
         if self.ocr.active || self.mode == Mode::Draw(DrawTool::Text) {
             return CursorStyle::IBeam;
@@ -85,7 +92,7 @@ impl Overlay {
             .px(px(6.))
             .py(px(2.))
             .text_size(px(12.))
-            .font_weight(gpui::FontWeight::LIGHT)
+            .font_weight(gpui_kit::FontWeight::LIGHT)
             .text_color(theme::text())
             .font_family(theme::FONT)
             .child(text)
@@ -141,7 +148,7 @@ impl Overlay {
         )
     }
 
-    fn banner(text: String, bg: gpui::Rgba, top: f32) -> AnyElement {
+    fn banner(text: String, bg: gpui_kit::Rgba, top: f32) -> AnyElement {
         div()
             .absolute()
             .top(px(top))
@@ -187,9 +194,8 @@ impl Render for Overlay {
             handles: if show_handles && self.polygon.is_none() { self.sel.active.as_ref().map(|a| a.bounds) } else { None },
             handle_size: HANDLE_SIZE,
             ocr_words: self.ocr.line_boxes(),
-            text_bounds: matches!(self.mode, Mode::Select | Mode::Draw(DrawTool::Text))
-                .then(|| self.editor.selected_text_bounds()).flatten(),
         };
+        let texts = self.text_scene(self.pointer(), cx);
 
         let entity = cx.entity();
         let layers = canvas(
@@ -201,6 +207,7 @@ impl Render for Overlay {
                 }
                 scene.paint(bounds.origin, window);
                 surface.paint(bounds.origin, window);
+                texts.paint(bounds.origin, window);
                 // Window-level listeners: like a WPF mouse capture, a drag keeps receiving
                 // moves and its release even over the toolbar or the panel.
                 let e = entity.clone();
@@ -245,7 +252,7 @@ impl Render for Overlay {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.on_key(e, window, cx)))
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| this.adjust_key_up(&e.keystroke.key, cx)))
-            .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| this.adjust_wheel(e, window, cx)))
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| this.adjust_wheel(e, window, cx)))
             .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, cx| this.on_modifiers(e, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| this.on_left_down(e, window, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, _, cx| this.on_right_down(e, cx)))
@@ -312,6 +319,7 @@ impl Render for Overlay {
                     CursorStyle::ResizeLeftRight => VirtualCursorKind::ResizeEW,
                     CursorStyle::ResizeUpLeftDownRight => VirtualCursorKind::ResizeNWSE,
                     CursorStyle::ResizeUpRightDownLeft => VirtualCursorKind::ResizeNESW,
+                    CursorStyle::OpenHand | CursorStyle::ClosedHand => VirtualCursorKind::Move,
                     _ => VirtualCursorKind::Arrow,
                 }
             };
@@ -330,7 +338,7 @@ impl Render for Overlay {
     }
 }
 
-pub fn dim_color(s: &reshot_core::settings::AppSettings) -> gpui::Rgba {
+pub fn dim_color(s: &reshot_core::settings::AppSettings) -> gpui_kit::Rgba {
     let hex = s.dim.color.trim().trim_start_matches('#');
     let rgb = u32::from_str_radix(hex, 16).unwrap_or(0) & 0xFF_FFFF;
     let a = (s.dim.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;

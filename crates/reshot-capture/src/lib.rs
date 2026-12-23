@@ -6,6 +6,7 @@ mod nv12;
 mod wgc;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 pub use wgc::{MonitorFrame, MonitorStream, Nv12MonitorStream, request_borderless_access};
 
@@ -109,6 +110,8 @@ pub struct ScreenCaptureService {
     duplication_misses: AtomicU32,
     /// Captures that went straight to WGC since duplication was last tried.
     duplication_skipped: AtomicU32,
+    /// See [`Self::prepare`].
+    device: Mutex<Option<native::D3d>>,
 }
 
 /// After this many transient duplication failures in a row, most captures skip it: on some
@@ -124,10 +127,40 @@ impl ScreenCaptureService {
         Self::default()
     }
 
+    /// Creates the graphics device the next still capture needs, which is a good part of its
+    /// time. Meant for the moment the hotkey goes down, while it is still open whether that is
+    /// a screenshot: a device alone captures nothing, so the pointer does not blink.
+    pub fn prepare(&self) {
+        // Held while the device is made: a capture that starts meanwhile waits for this one
+        // instead of making its own.
+        let mut slot = self.device.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = native::D3d::create().ok();
+        }
+    }
+
+    /// Frees what [`Self::prepare`] made, when no capture followed.
+    pub fn discard_prepared(&self) {
+        drop(self.device.lock().unwrap_or_else(PoisonError::into_inner).take());
+    }
+
     pub fn snapshot_all_monitors(&self) -> anyhow::Result<CapturedFrame> {
         let monitors = native::enumerate_monitors()?;
+        // One made ahead may be of a graphics adapter that has gone since: that is told by the
+        // capture failing, and then a new one is made.
+        let prepared = self.device.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(d3d) = prepared {
+            match self.snapshot_with(&d3d, &monitors) {
+                Ok(frame) => return Ok(frame),
+                Err(e) => log::warn!("Capture with the prepared device failed ({e:#}); once more with a new one"),
+            }
+        }
+        self.snapshot_with(&native::D3d::create()?, &monitors)
+    }
+
+    fn snapshot_with(&self, d3d: &native::D3d, monitors: &[native::Monitor]) -> anyhow::Result<CapturedFrame> {
         if !self.duplication_unsupported.load(Ordering::Relaxed) && self.try_duplication() {
-            match dd::snapshot(&monitors) {
+            match dd::snapshot(d3d, monitors) {
                 Ok(frame) => {
                     self.duplication_misses.store(0, Ordering::Relaxed);
                     return Ok(frame);
@@ -152,7 +185,7 @@ impl ScreenCaptureService {
                 }
             }
         }
-        wgc::snapshot(&monitors)
+        wgc::snapshot(d3d, monitors)
     }
 
     /// Whether this capture tries Desktop Duplication: always, until it has failed

@@ -104,10 +104,8 @@ impl AudioCaptureMixer {
                 }
             }
         }
-        for (sample, out) in mix[..samples].iter().copied().zip(dest.chunks_exact_mut(2)) {
-            out.copy_from_slice(
-                &((sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes(),
-            );
+        for (sample, out) in mix[..samples].iter().copied().zip(dest.as_chunks_mut::<2>().0) {
+            *out = ((sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes();
         }
         samples * 2
     }

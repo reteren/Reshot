@@ -4,7 +4,7 @@
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
-use gpui::{
+use gpui_kit::{
     App, AppContext, Context, FocusHandle, Focusable, Global, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, PathBuilder, Render,
     Bounds, Styled, TransformationMatrix, Window, WindowHandle, canvas, div, point, px, rgb, size,
@@ -68,13 +68,13 @@ pub fn open(cx: &mut App, vk: u32) {
         right: center.0 + r,
         bottom: center.1 + r,
     };
-    let game = win::foreground_is_fullscreen_foreign_window();
-    let handle = match cx.open_window(
+    let game = winutil::over_game();
+    let handle = match cx.open_window_sync(
         winutil::popup_options(winutil::logical(bounds, scale), true),
         |window, cx| {
             cx.new(|cx| {
                 let focus = cx.focus_handle();
-                window.focus(&focus);
+                window.focus(&focus, cx);
                 RadialMenu {
                     focus,
                     center,
@@ -116,7 +116,7 @@ pub fn open(cx: &mut App, vk: u32) {
             win::force_foreground(hwnd, game);
         });
         if game {
-            winutil::keep_over_game(cx, handle, raw, None);
+            winutil::keep_over_game(cx, handle, raw, false);
         }
     }
 }
@@ -347,8 +347,8 @@ fn approach(current: f32, target: f32, elapsed: f32) -> f32 {
     target + (current - target) * (-27.0 * elapsed).exp()
 }
 
-fn blend(a: gpui::Rgba, b: gpui::Rgba, t: f32) -> gpui::Rgba {
-    gpui::Rgba {
+fn blend(a: gpui_kit::Rgba, b: gpui_kit::Rgba, t: f32) -> gpui_kit::Rgba {
+    gpui_kit::Rgba {
         r: a.r + (b.r - a.r) * t,
         g: a.g + (b.g - a.g) * t,
         b: a.b + (b.b - a.b) * t,
@@ -375,7 +375,7 @@ fn sector(c: (f32, f32), inner: f32, outer: f32, start: f32) -> Vec<(f32, f32)> 
     }
     pts
 }
-fn paint_polygon(window: &mut Window, pts: &[(f32, f32)], color: gpui::Rgba) {
+fn paint_polygon(window: &mut Window, pts: &[(f32, f32)], color: gpui_kit::Rgba) {
     let mut path = PathBuilder::fill();
     if let Some(&(x, y)) = pts.first() {
         path.move_to(point(px(x), px(y)));
@@ -388,7 +388,7 @@ fn paint_polygon(window: &mut Window, pts: &[(f32, f32)], color: gpui::Rgba) {
         window.paint_path(path, color);
     }
 }
-fn paint_outline(window: &mut Window, pts: &[(f32, f32)], color: gpui::Rgba, width: f32) {
+fn paint_outline(window: &mut Window, pts: &[(f32, f32)], color: gpui_kit::Rgba, width: f32) {
     let mut path = PathBuilder::stroke(px(width));
     if let Some(&(x, y)) = pts.first() {
         path.move_to(point(px(x), px(y)));
@@ -401,7 +401,7 @@ fn paint_outline(window: &mut Window, pts: &[(f32, f32)], color: gpui::Rgba, wid
         window.paint_path(path, color);
     }
 }
-fn paint_line(window: &mut Window, a: (f32, f32), b: (f32, f32), color: gpui::Rgba, width: f32) {
+fn paint_line(window: &mut Window, a: (f32, f32), b: (f32, f32), color: gpui_kit::Rgba, width: f32) {
     let mut path = PathBuilder::stroke(px(width));
     path.move_to(point(px(a.0), px(a.1)));
     path.line_to(point(px(b.0), px(b.1)));
@@ -422,7 +422,7 @@ fn paint_icon(window: &mut Window, cx: &App, i: usize, c: (f32, f32), scale: f32
     let height = width * h / w;
     let half = 20.0 * scale;
     let bounds = Bounds::new(point(px(c.0 - half), px(c.1 - half)), size(px(width), px(height)));
-    let _ = window.paint_svg(bounds, path.into(), TransformationMatrix::unit(), rgb(0xFFFFFF).into(), cx);
+    let _ = window.paint_svg(bounds, path.into(), None, TransformationMatrix::unit(), rgb(0xFFFFFF).into(), cx);
 }
 
 #[cfg(test)]

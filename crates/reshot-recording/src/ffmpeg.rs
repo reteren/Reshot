@@ -5,7 +5,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -33,7 +33,8 @@ pub(crate) struct Process {
     _executable: Arc<VerifiedExecutable>,
 }
 
-struct VerifiedExecutable {
+/// `ffmpeg.exe`, checked and locked against changes for as long as this lives.
+pub(crate) struct VerifiedExecutable {
     path: PathBuf,
     _file: File,
     _parents: Vec<File>,
@@ -116,6 +117,12 @@ impl Ffmpeg {
         "The bundled ffmpeg.exe is missing. Reinstall Reshot to restore screen and audio recording.".into()
     }
 
+    /// Keeps the checked `ffmpeg.exe` locked, so that the launches of one recording share one
+    /// check: hashing its 145 MB takes longer than anything else at the start.
+    pub(crate) fn pin() -> Result<Arc<VerifiedExecutable>> {
+        verified_executable()
+    }
+
     pub(crate) fn start(arguments: &str, pipe_stdin: bool) -> Result<Process> {
         let executable = verified_executable()?;
         let mut command = Command::new(&executable.path);
@@ -170,8 +177,9 @@ impl Ffmpeg {
             FfmpegArgs::h264_probe(width, height, encoder, FfmpegArgs::default_tuning(encoder));
         match Self::start(&args, false).and_then(|process| process.finish(Duration::from_secs(3))) {
             Ok((true, _)) => true,
+            // Expected on most machines: nobody has the hardware of all four.
             Ok((false, reason)) => {
-                log::warn!("ffmpeg {encoder} probe for {width}x{height}: {reason}");
+                log::info!("ffmpeg: no {encoder} for {width}x{height}: {}", reason.lines().next().unwrap_or("no reason given"));
                 false
             }
             Err(error) => {
@@ -195,21 +203,24 @@ impl Ffmpeg {
         }
         let mut chosen = "libx264".to_string();
         if Self::is_available() {
-            // Every probe is a whole ffmpeg launch (70-120 ms) and a new recording size
-            // probes again, so they run side by side: recording starts after the slowest one
-            // rather than after all four in turn. The usual preference still decides.
-            let passed: Vec<bool> = std::thread::scope(|scope| {
-                let probes: Vec<_> = HARDWARE_ENCODERS
-                    .iter()
-                    .map(|&encoder| scope.spawn(move || Self::probe(encoder, width, height)))
-                    .collect();
-                probes
-                    .into_iter()
-                    .map(|p| p.join().unwrap_or(false))
-                    .collect()
-            });
-            if let Some(i) = passed.iter().position(|&ok| ok) {
-                chosen = HARDWARE_ENCODERS[i].to_string();
+            // Every probe is a whole ffmpeg launch (70-500 ms) and a new recording size probes
+            // again, so they run side by side, and only as long as the choice is open: those
+            // less preferred than one that works finish by themselves, unheard.
+            let (sender, results) = mpsc::channel();
+            for (i, &encoder) in HARDWARE_ENCODERS.iter().enumerate() {
+                let sender = sender.clone();
+                thread::spawn(move || {
+                    let _ = sender.send((i, Self::probe(encoder, width, height)));
+                });
+            }
+            drop(sender);
+            let mut known = [None; HARDWARE_ENCODERS.len()];
+            for (i, works) in results {
+                known[i] = Some(works);
+                if let Some(best) = best_known(&known) {
+                    chosen = best.map_or(chosen, |i| HARDWARE_ENCODERS[i].to_string());
+                    break;
+                }
             }
         }
         guard.insert((width, height), chosen.clone());
@@ -219,6 +230,15 @@ impl Ffmpeg {
 
 /// Hardware encoders, most preferred first.
 const HARDWARE_ENCODERS: [&str; 4] = ["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"];
+
+/// The most preferred encoder that works, once no better one can still turn out to work;
+/// `Some(None)` when none does.
+fn best_known(known: &[Option<bool>]) -> Option<Option<usize>> {
+    match known.iter().position(|works| *works != Some(false)) {
+        Some(i) => known[i].map(|_| Some(i)),
+        None => Some(None),
+    }
+}
 
 fn resolve_path() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
@@ -331,6 +351,14 @@ fn verify_executable(path: &Path, expected: &str) -> Result<VerifiedExecutable> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encoder_is_chosen_as_soon_as_no_better_one_can_follow() {
+        assert_eq!(best_known(&[None, Some(true), None]), None);
+        assert_eq!(best_known(&[Some(true), None, None]), Some(Some(0)));
+        assert_eq!(best_known(&[Some(false), Some(true), None]), Some(Some(1)));
+        assert_eq!(best_known(&[Some(false), Some(false), Some(false)]), Some(None));
+    }
     use std::fs;
 
     const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";

@@ -6,8 +6,8 @@ use reshot_core::i18n::tr;
 use super::vgui::{self, LINE, PARA, button, checkbox, hint, kbd, para, raised, sunken, text};
 use super::{Field, PALETTE, Popover, Select, SettingsWindow, Slider, Tab, Toggle};
 use crate::theme;
-use gpui::prelude::FluentBuilder;
-use gpui::{
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
     AnyElement, Context, Div, Focusable, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, ParentElement, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, deferred, div, px,
@@ -25,14 +25,17 @@ fn input_group(label: &'static str) -> Div {
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(para(label).flex_grow())
+        .child(para(label).flex_grow_1())
 }
 
 fn separator() -> Div {
     theme::separator()
 }
 
-fn colour(s: &str) -> Option<gpui::Rgba> {
+/// Height of the title strip: the dialog's padding, the title's line and the gap to the tabs.
+const TITLE_STRIP: f32 = 16. + 16. + 12.;
+
+fn colour(s: &str) -> Option<gpui_kit::Rgba> {
     let hex = s.strip_prefix('#').filter(|h| h.len() == 6)?;
     u32::from_str_radix(hex, 16).ok().map(rgb)
 }
@@ -95,14 +98,14 @@ impl SettingsWindow {
             .bg(theme::input_bg())
             .child(content);
         sunken(el, &id, theme::input_dark(), theme::input_light())
-            .id(gpui::ElementId::Name(id))
+            .id(gpui_kit::ElementId::Name(id))
             .cursor_text()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.set_field(Some(key), cx);
                 this.popover = None;
                 this.select_all = false;
                 this.caret = this.text(key).len();
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 cx.notify();
             }))
     }
@@ -123,7 +126,7 @@ impl SettingsWindow {
         let thumb = if self.slider == Some(key) { vgui::pressed(thumb, &thumb_id) } else { raised(thumb, &thumb_id, false) };
         let track = div()
             .id(("slider", key as usize))
-            .flex_grow()
+            .flex_grow_1()
             .flex_basis(px(129.))
             .min_w_0()
             .h(px(12.))
@@ -149,13 +152,13 @@ impl SettingsWindow {
             .child(thumb)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &gpui_kit::MouseDownEvent, _, cx| {
                     this.slider = Some(key);
                     this.slider_from_point(key, e.position);
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(cx.listener(move |this, e: &gpui::ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(move |this, e: &gpui_kit::ScrollEvent, window, cx| {
                 let dy = f32::from(e.delta.pixel_delta(window.line_height()).y);
                 if dy != 0.0 {
                     this.set_slider(key, this.slider_value(key) + dy.signum() as i32 * SettingsWindow::slider_step(key));
@@ -178,7 +181,7 @@ impl SettingsWindow {
             theme::input_dark(),
             theme::input_light(),
         )
-        .id(gpui::ElementId::Name(well_id))
+        .id(gpui_kit::ElementId::Name(well_id))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
             this.popover = if this.popover == Some(Popover::Palette(key)) { None } else { Some(Popover::Palette(key)) };
@@ -209,7 +212,7 @@ impl SettingsWindow {
                     theme::input_dark(),
                     theme::input_light(),
                 )
-                .id(gpui::ElementId::Name(id.clone()))
+                .id(gpui_kit::ElementId::Name(id.clone()))
                 .group(id)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -254,7 +257,7 @@ impl SettingsWindow {
             &id,
             false,
         )
-        .id(gpui::ElementId::Name(id))
+        .id(gpui_kit::ElementId::Name(id))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
             this.popover = if this.popover == Some(Popover::Select(key)) { None } else { Some(Popover::Select(key)) };
@@ -334,7 +337,7 @@ impl SettingsWindow {
             .child(separator())
             .child(para(tr("Radial menu:")))
             .child(self.check(Toggle::RadialGesture, tr("Choose by releasing the key"), true, cx))
-            .child(hint(tr("Holding the capture hotkey opens the quick menu. Normally the wheel stays up after you let go and waits for a left click; the centre, or anywhere outside the wheel, cancels. With this on the menu lives only while the key is held: point at a slice and release to run it, and a flick past the rim counts as pointing that way.")).flex_grow());
+            .child(hint(tr("Holding the capture hotkey opens the quick menu. Normally the wheel stays up after you let go and waits for a left click; the centre, or anywhere outside the wheel, cancels. With this on the menu lives only while the key is held: point at a slice and release to run it, and a flick past the rim counts as pointing that way.")).flex_grow_1());
         // The webview's hint here carried `.inputLabel` (flex-grow) inside a column, so it
         // absorbs the spare height and the update checkbox sits at the bottom. Kept as it was.
         let right = column()
@@ -344,7 +347,7 @@ impl SettingsWindow {
             .child(para(tr("System:")))
             .child(self.check(Toggle::Autostart, tr("Start with Windows"), true, cx))
             .child(self.check(Toggle::Elevated, tr("As administrator"), self.draft.autostart, cx))
-            .child(hint(tr("Requires an all-users installation in Program Files. Needed to capture over administrator applications. Windows asks for permission once to create the Reshot startup task.")).flex_grow())
+            .child(hint(tr("Requires an all-users installation in Program Files. Needed to capture over administrator applications. Windows asks for permission once to create the Reshot startup task.")).flex_grow_1())
             .child(self.check(Toggle::Updates, tr("Check for updates automatically"), true, cx))
             .child(separator())
             .child(hint(self.settings_path.clone()));
@@ -365,9 +368,9 @@ impl SettingsWindow {
                     .child(separator())
                     .child(para(tr("Screen sharing:")))
                     .child(self.check(Toggle::HideOverlay, tr("Hide the overlay from other applications"), true, cx))
-                    .child(hint(tr("Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.")))
+                    .child(hint(tr("Others keep seeing the live desktop.")))
                     .child(self.check(Toggle::HideCursorMovement, tr("Hide cursor movement from other applications"), self.draft.overlay.hide_from_capture, cx))
-                    .child(hint(tr("Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze."))),
+                    .child(hint(tr("Others see the cursor standing still."))),
             )
     }
 
@@ -454,7 +457,7 @@ impl SettingsWindow {
                     {
                         let handle = handle.clone();
                         move |_, window, cx| {
-                            let over = f32::from(handle.max_offset().height) > 0.5;
+                            let over = f32::from(handle.max_offset().y) > 0.5;
                             if over != flag.get() {
                                 flag.set(over);
                                 // After the frame: a refresh asked for mid-draw can be lost.
@@ -469,7 +472,7 @@ impl SettingsWindow {
             );
         if overflow {
             let view = f32::from(handle.bounds().size.height).max(1.);
-            let max = f32::from(handle.max_offset().height).max(1.);
+            let max = f32::from(handle.max_offset().y).max(1.);
             let offset = (-f32::from(handle.offset().y)).clamp(0., max);
             let thumb_h = (view * view / (view + max)).max(18.).min(view);
             let thumb_y = offset / max * (view - thumb_h);
@@ -479,11 +482,11 @@ impl SettingsWindow {
                 &thumb_id,
                 false,
             )
-            .id(gpui::ElementId::Name(thumb_id))
+            .id(gpui_kit::ElementId::Name(thumb_id))
             .hover(|s| s.bg(theme::accent()))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &gpui_kit::MouseDownEvent, _, cx| {
                     this.scroll_drag = Some((i, f32::from(e.position.y), offset, (view - thumb_h).max(1.) / max));
                     cx.stop_propagation();
                 }),
@@ -501,12 +504,12 @@ impl SettingsWindow {
                 .border_color(theme::input_dark())
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(move |this, e: &gpui_kit::MouseDownEvent, _, cx| {
                         // A click in the trough pages towards it, as a native scrollbar does.
                         let top = f32::from(this.scroll[i].bounds().origin.y) + thumb_y;
                         let page = if f32::from(e.position.y) < top { -view } else { view };
                         let next = (offset + page).clamp(0., max);
-                        this.scroll[i].set_offset(gpui::point(px(0.), px(-next)));
+                        this.scroll[i].set_offset(gpui_kit::point(px(0.), px(-next)));
                         cx.notify();
                     }),
                 );
@@ -688,7 +691,7 @@ fn binds() -> Vec<(&'static str, Vec<Bind>)> {
 }
 
 impl Focusable for SettingsWindow {
-    fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
+    fn focus_handle(&self, _: &gpui_kit::App) -> gpui_kit::FocusHandle {
         self.focus.clone()
     }
 }
@@ -703,11 +706,11 @@ impl Render for SettingsWindow {
             let id: SharedString = format!("tab-{}", tab as usize).into();
             let label = text(12., LINE)
                 .child(tab.label());
-            let el = div().flex_grow().px(px(17.)).pt(px(if active { 7. } else { 5. })).pb(px(5.)).child(label);
+            let el = div().flex_grow_1().px(px(17.)).pt(px(if active { 7. } else { 5. })).pb(px(5.)).child(label);
             let (light, dark) = (theme::tab_light(), theme::tab_dark());
             let el = vgui::edges(el, &id, [Some(light), Some(dark), (!active).then_some(light), Some(light)], None);
             tabs = tabs.child(
-                el.id(gpui::ElementId::Name(id.clone()))
+                el.id(gpui_kit::ElementId::Name(id.clone()))
                     .group(id)
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -758,15 +761,15 @@ impl Render for SettingsWindow {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.key_down(event, window, cx)))
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
                 if let Some(key) = this.slider {
                     this.slider_from_point(key, event.position);
                     cx.notify();
                 }
                 if let Some((i, start_y, start_offset, ratio)) = this.scroll_drag {
-                    let max = f32::from(this.scroll[i].max_offset().height);
+                    let max = f32::from(this.scroll[i].max_offset().y);
                     let next = (start_offset + (f32::from(event.position.y) - start_y) / ratio).clamp(0., max);
-                    this.scroll[i].set_offset(gpui::point(px(0.), px(-next)));
+                    this.scroll[i].set_offset(gpui_kit::point(px(0.), px(-next)));
                     cx.notify();
                 }
             }))
@@ -778,13 +781,20 @@ impl Render for SettingsWindow {
                     cx.notify();
                 }),
             )
+            // The window is dragged by everything above the tabs, not only by the title's line:
+            // this strip lies under the title row, from the window's edges down to the tabs.
             .child(
                 div()
-                    .h(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    .id("title-drag")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(TITLE_STRIP))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        this.popover = None;
+                        this.set_field(None, cx);
+                        cx.notify();
                         if let Some(hwnd) = crate::winutil::hwnd(window) {
                             let raw = hwnd.0 as isize;
                             crate::winutil::after_update(cx, move || {
@@ -792,14 +802,21 @@ impl Render for SettingsWindow {
                             });
                         }
                         cx.stop_propagation();
-                    })
+                    })),
+            )
+            .child(
+                div()
+                    .h(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .child(
                         // Chrome's half-leading sets the caps 1 px lower than gpui's. The
                         // reference's `letter-spacing: 0.04em` has no gpui equivalent; spacing
                         // glyph by glyph loses kerning and snaps each one to a pixel, so it is
                         // left out (0.4 px a letter).
                         div()
-                            .flex_grow()
+                            .flex_grow_1()
                             .mt(px(2.))
                             .text_size(px(10.))
                             .line_height(px(12.5))
@@ -827,7 +844,7 @@ impl Render for SettingsWindow {
                     .gap(px(8.))
                     .child(
                         div()
-                            .flex_grow()
+                            .flex_grow_1()
                             .min_h(px(14.))
                             .text_size(px(11.))
                             .line_height(px(13.75))

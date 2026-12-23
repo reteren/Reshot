@@ -10,8 +10,8 @@
 //! Filter Eraser return the original pixels. Everything is in physical pixels.
 
 use skia_safe::{
-    AlphaType, Bitmap, BlendMode, Canvas, Color, ColorFilter, ColorType, IRect, ImageInfo, Paint,
-    Path, color_filters,
+    AlphaType, Bitmap, BlendMode, Canvas, Color, ColorType, IRect, Image, ImageInfo, Matrix, Paint, Path, RoundOut,
+    SamplingOptions, shaders,
 };
 
 use crate::tools::VectorObject;
@@ -38,20 +38,57 @@ pub struct CaptureDocument {
 
 /// A frame-sized premultiplied BGRA bitmap, cleared to transparent.
 pub fn new_bitmap(width: i32, height: i32) -> Bitmap {
+    allocate(ColorType::BGRA8888, width, height)
+}
+
+/// A bitmap of strengths, one byte of alpha per pixel: how much of a colour, of an effect or of
+/// an eraser goes on each. Skia draws an image of it in the paint's colour or shader.
+pub fn new_mask(width: i32, height: i32) -> Bitmap {
+    allocate(ColorType::Alpha8, width, height)
+}
+
+fn allocate(color: ColorType, width: i32, height: i32) -> Bitmap {
     let mut b = Bitmap::new();
-    let info = ImageInfo::new(
-        (width.max(1), height.max(1)),
-        ColorType::BGRA8888,
-        AlphaType::Premul,
-        None,
-    );
-    assert!(
-        b.set_info(&info, None),
-        "invalid bitmap size {width}x{height}"
-    );
-    b.alloc_pixels();
-    b.erase_color(Color::TRANSPARENT);
+    let info = ImageInfo::new((width.max(1), height.max(1)), color, AlphaType::Premul, None);
+    // Zeroed by the allocator: a layer as large as the desktop takes memory page by page, as it
+    // is drawn into, instead of 30 MB at once.
+    b.alloc_pixels_flags(&info);
     b
+}
+
+/// The finished bitmap as an image, without the copy that `as_image` makes of one that could
+/// still change.
+pub fn into_image(mut bitmap: Bitmap) -> Image {
+    bitmap.set_immutable();
+    bitmap.as_image()
+}
+
+/// The part of `bitmap` inside `area` and where it sits. Only that part is copied, and nothing
+/// at all of a bitmap that cannot change any more.
+pub fn patch(bitmap: &Bitmap, area: IRect) -> Option<(Image, (i32, i32))> {
+    let area = clip_region(bitmap, area)?;
+    let image = if bitmap.is_immutable() {
+        let mut part = Bitmap::new();
+        bitmap.extract_subset(&mut part, area).then(|| part.as_image())?
+    } else {
+        // Not `as_image` of a subset: that copies the rows in their full length, 4 MB for one
+        // tile of a large desktop.
+        into_image(snapshot_region(bitmap, area))
+    };
+    Some((image, (area.left, area.top)))
+}
+
+/// What the canvas can still draw into, in its own coordinates.
+pub fn drawable(canvas: &Canvas) -> IRect {
+    canvas.local_clip_bounds().map_or(IRect::new_empty(), |r| r.round_out())
+}
+
+/// Draws `bitmap` with its corner at `(x, y)`, reading no more of it than the canvas shows: the
+/// overlay paints tile by tile and exports a selection, both of layers as large as the desktop.
+pub fn draw_bitmap(canvas: &Canvas, bitmap: &Bitmap, (x, y): (i32, i32), paint: Option<&Paint>) {
+    if let Some((image, at)) = patch(bitmap, drawable(canvas).with_offset((-x, -y))) {
+        canvas.draw_image(image, (at.0 + x, at.1 + y), paint);
+    }
 }
 
 /// Runs `f` with a canvas drawing into `bitmap`.
@@ -96,7 +133,10 @@ impl CaptureDocument {
     pub fn texts(&self) -> &[TextAnnotation] { &self.texts }
 
     pub fn draw_texts(&self, canvas: &Canvas) {
-        for text in &self.texts { text.draw(canvas); }
+        let area = skia_safe::Rect::from_irect(drawable(canvas));
+        for text in self.texts.iter().filter(|t| t.bounds().intersects(area)) {
+            text.draw(canvas);
+        }
     }
 
     /// The layer's bitmap, allocated on first use.
@@ -144,20 +184,13 @@ impl CaptureDocument {
         self.has_paint = true;
     }
 
-    /// Bakes a soft brush stroke: its greyscale coverage, tinted with the brush colour and
-    /// applied at the stroke's opacity in one go, so the stroke never builds up over itself.
-    pub fn paint_coverage(
-        &mut self,
-        coverage: &Bitmap,
-        dx: i32,
-        dy: i32,
-        color: Color,
-        opacity: f32,
-        selection: Option<&Path>,
-    ) {
-        let image = coverage.as_image();
+    // A coverage is an image of a `new_mask` bitmap, placed at `at`.
+
+    /// Bakes a soft brush stroke: its coverage in the brush colour, applied at the stroke's
+    /// opacity in one go, so the stroke never builds up over itself.
+    pub fn paint_coverage(&mut self, coverage: &Image, at: (i32, i32), color: Color, opacity: f32, selection: Option<&Path>) {
         self.draw(Layer::Paint, selection, |c| {
-            c.draw_image(&image, (dx, dy), Some(&tint_paint(color, opacity)));
+            c.draw_image(coverage, at, Some(&tint_paint(color, opacity)));
         });
         self.has_paint = true;
     }
@@ -166,25 +199,16 @@ impl CaptureDocument {
 
     /// Stamps effect-source pixels through a soft coverage: full strength in the brush's core,
     /// fading over its rim into whatever was there before.
-    pub fn apply_effect_coverage(
-        &mut self,
-        source: &Bitmap,
-        coverage: &Bitmap,
-        dx: i32,
-        dy: i32,
-        selection: Option<&Path>,
-    ) {
-        let (src, cov) = (source.as_image(), coverage.as_image());
-        self.draw(Layer::Effects, selection, |c| draw_through_coverage(c, &src, &cov, dx, dy));
+    pub fn apply_effect_coverage(&mut self, source: &Image, coverage: &Image, at: (i32, i32), selection: Option<&Path>) {
+        self.draw(Layer::Effects, selection, |c| draw_through_coverage(c, source, coverage, at));
         self.has_effects = true;
     }
 
     /// Stamps effect-source pixels (the blurred or pixelated base) into `area`.
-    pub fn apply_effect(&mut self, source: &Bitmap, area: &Path, selection: Option<&Path>) {
-        let image = source.as_image();
+    pub fn apply_effect(&mut self, source: &Image, area: &Path, selection: Option<&Path>) {
         self.draw(Layer::Effects, selection, |c| {
             c.clip_path(area, None, true);
-            c.draw_image(&image, (0, 0), None);
+            c.draw_image(source, (0, 0), None);
         });
         self.has_effects = true;
     }
@@ -222,91 +246,46 @@ impl CaptureDocument {
 
     // ---- Soft (Photoshop-style) erasers -------------------------------------------------
     //
-    // A coverage bitmap is an opaque greyscale image whose luminance is the per-pixel erase
-    // strength (0 = keep, 1 = erase fully), with the eraser's opacity already baked in. The
-    // coverage alpha filter turns that luminance into a pure alpha mask, so a single DstOut
-    // removes exactly that fraction of the layer with no compounding along the stroke.
+    // The coverage is the per-pixel erase strength (0 = keep, 1 = erase fully), with the eraser's
+    // opacity already baked in: a single DstOut removes exactly that fraction of the layer with
+    // no compounding along the stroke.
 
     /// Eraser: removes painted pixels by the coverage strength.
-    pub fn erase_paint_coverage(
-        &mut self,
-        coverage: &Bitmap,
-        dx: i32,
-        dy: i32,
-        selection: Option<&Path>,
-    ) {
-        self.apply_coverage(Layer::Paint, coverage, dx, dy, selection, BlendMode::DstOut);
-        if !self.texts.is_empty() {
+    pub fn erase_paint_coverage(&mut self, coverage: &Image, at: (i32, i32), selection: Option<&Path>) {
+        self.apply_coverage(Layer::Paint, coverage, at, selection, BlendMode::DstOut);
+        let area = skia_safe::Rect::from_xywh(at.0 as f32, at.1 as f32, coverage.width() as f32, coverage.height() as f32);
+        if self.texts.iter().any(|t| t.bounds().intersects(area)) {
             // Clip once in world coordinates; store immutable coverage relative to each
             // annotation so partially erased letters stay erased after a move or undo.
-            let mut clipped = new_bitmap(coverage.width(), coverage.height());
+            let mut clipped = new_mask(coverage.width(), coverage.height());
             with_canvas(&mut clipped, |canvas| {
-                canvas.translate((-dx as f32, -dy as f32));
+                canvas.translate((-at.0 as f32, -at.1 as f32));
                 clip(canvas, selection);
-                canvas.draw_image(coverage.as_image(), (dx, dy), None);
+                canvas.draw_image(coverage, at, None);
             });
-            let image = clipped.as_image();
-            let area = skia_safe::Rect::from_xywh(dx as f32, dy as f32, coverage.width() as f32, coverage.height() as f32);
-            for text in &mut self.texts {
-                if text.bounds().intersects(area) {
-                    text.erase(&image, (dx as f32, dy as f32).into());
-                }
+            let image = into_image(clipped);
+            for text in self.texts.iter_mut().filter(|t| t.bounds().intersects(area)) {
+                text.erase(&image, (at.0 as f32, at.1 as f32).into());
             }
         }
     }
 
     /// Filter Eraser: removes effect pixels by the coverage strength.
-    pub fn erase_effects_coverage(
-        &mut self,
-        coverage: &Bitmap,
-        dx: i32,
-        dy: i32,
-        selection: Option<&Path>,
-    ) {
-        self.apply_coverage(
-            Layer::Effects,
-            coverage,
-            dx,
-            dy,
-            selection,
-            BlendMode::DstOut,
-        );
+    pub fn erase_effects_coverage(&mut self, coverage: &Image, at: (i32, i32), selection: Option<&Path>) {
+        self.apply_coverage(Layer::Effects, coverage, at, selection, BlendMode::DstOut);
     }
 
     /// Absolute Eraser: accumulates coverage into the punch-through mask.
-    pub fn absolute_erase_coverage(
-        &mut self,
-        coverage: &Bitmap,
-        dx: i32,
-        dy: i32,
-        selection: Option<&Path>,
-    ) {
-        self.apply_coverage(
-            Layer::Absolute,
-            coverage,
-            dx,
-            dy,
-            selection,
-            BlendMode::SrcOver,
-        );
+    pub fn absolute_erase_coverage(&mut self, coverage: &Image, at: (i32, i32), selection: Option<&Path>) {
+        self.apply_coverage(Layer::Absolute, coverage, at, selection, BlendMode::SrcOver);
         self.has_absolute = true;
     }
 
-    fn apply_coverage(
-        &mut self,
-        layer: Layer,
-        coverage: &Bitmap,
-        dx: i32,
-        dy: i32,
-        selection: Option<&Path>,
-        blend: BlendMode,
-    ) {
-        let image = coverage.as_image();
+    fn apply_coverage(&mut self, layer: Layer, coverage: &Image, at: (i32, i32), selection: Option<&Path>, blend: BlendMode) {
         self.draw(layer, selection, |c| {
             let mut p = Paint::default();
             p.set_blend_mode(blend);
-            p.set_color_filter(coverage_alpha_filter());
-            c.draw_image(&image, (dx, dy), Some(&p));
+            c.draw_image(coverage, at, Some(&p));
         });
     }
 
@@ -324,14 +303,14 @@ impl CaptureDocument {
         let mut out = new_bitmap(region.width().max(1), region.height().max(1));
         with_canvas(&mut out, |c| {
             c.translate((-region.left as f32, -region.top as f32));
-            c.draw_image(base.as_image(), (0, 0), None);
+            draw_bitmap(c, base, (0, 0), None);
             self.draw_overlay(c);
             if self.has_absolute
                 && let Some(mask) = &self.absolute
             {
                 let mut punch = Paint::default();
                 punch.set_blend_mode(BlendMode::DstOut);
-                c.draw_image(mask.as_image(), (0, 0), Some(&punch));
+                draw_bitmap(c, mask, (0, 0), Some(&punch));
             }
         });
         out
@@ -347,47 +326,31 @@ impl CaptureDocument {
     /// Draws effects, paint and text onto `canvas` at the origin.
     pub fn draw_overlay(&self, canvas: &Canvas) {
         for layer in [&self.effects, &self.paint].into_iter().flatten() {
-            canvas.draw_image(layer.as_image(), (0, 0), None);
+            draw_bitmap(canvas, layer, (0, 0), None);
         }
         self.draw_texts(canvas);
     }
 }
 
-/// Paint that draws a greyscale coverage image as `color` at `opacity`: the coverage becomes
-/// alpha, the colour fills it.
+/// Paint that draws a coverage as `color` at `opacity`.
 pub fn tint_paint(color: Color, opacity: f32) -> Paint {
-    // The opacity rides in the fill colour: a paint alpha would be applied to the coverage
-    // before the alpha filter, which reads red alone and would drop it.
     let mut p = Paint::default();
-    let a = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let fill = color_filters::blend(color.with_a(a), BlendMode::SrcIn);
-    p.set_color_filter(fill.and_then(|f| color_filters::compose(f, coverage_alpha_filter())));
+    p.set_color(color.with_a((opacity.clamp(0.0, 1.0) * 255.0).round() as u8));
     p
 }
 
-/// Draws `source` (frame-sized, at the origin) only where `coverage` (placed at `dx, dy`) says,
-/// by its strength, over whatever the canvas already holds.
-pub fn draw_through_coverage(canvas: &Canvas, source: &skia_safe::Image, coverage: &skia_safe::Image, dx: i32, dy: i32) {
-    let bounds = skia_safe::Rect::from_xywh(dx as f32, dy as f32, coverage.width() as f32, coverage.height() as f32);
-    canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().bounds(&bounds));
-    canvas.draw_image(source, (0, 0), None);
-    let mut keep = Paint::default();
-    keep.set_blend_mode(BlendMode::DstIn);
-    keep.set_color_filter(coverage_alpha_filter());
-    canvas.draw_image(coverage, (dx, dy), Some(&keep));
-    canvas.restore();
-}
-
-/// Maps a greyscale coverage bitmap to a pure alpha mask: alpha = red, rgb = 0.
-pub fn coverage_alpha_filter() -> ColorFilter {
-    #[rustfmt::skip]
-    let m = [
-        0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0,
-        1.0, 0.0, 0.0, 0.0, 0.0,
-    ];
-    color_filters::matrix_row_major(&m, None)
+/// Draws `source` (frame-sized, at the origin) only where `coverage` (placed at `at`) says, by
+/// its strength, over whatever the canvas already holds.
+pub fn draw_through_coverage(canvas: &Canvas, source: &Image, coverage: &Image, at: (i32, i32)) {
+    // Not the coverage drawn with `source` as its shader: Skia would then lay the source out from
+    // the coverage's corner instead of the frame's.
+    let sampling = SamplingOptions::default();
+    let place = Matrix::translate((at.0 as f32, at.1 as f32));
+    let layers = source.to_shader(None, sampling, None).zip(coverage.to_shader(None, sampling, &place));
+    let mut p = Paint::default();
+    p.set_shader(layers.map(|(source, mask)| shaders::blend(BlendMode::DstIn, source, mask)));
+    let area = skia_safe::Rect::from_xywh(at.0 as f32, at.1 as f32, coverage.width() as f32, coverage.height() as f32);
+    canvas.draw_rect(area, &p);
 }
 
 // ---- Raw pixel access and region snapshots (undo) -------------------------------------
@@ -421,14 +384,14 @@ pub fn clip_region(bitmap: &Bitmap, region: IRect) -> Option<IRect> {
 pub fn snapshot_region(layer: &Bitmap, region: IRect) -> Bitmap {
     let clipped = clip_region(layer, region);
     let (w, h) = clipped.map_or((1, 1), |r| (r.width().max(1), r.height().max(1)));
-    let mut snap = new_bitmap(w, h);
+    let (mut snap, px) = (allocate(layer.color_type(), w, h), layer.bytes_per_pixel());
     if let Some(r) = clipped {
         let (src_rb, dst_rb) = (layer.row_bytes(), snap.row_bytes());
-        let row_len = r.width() as usize * 4;
+        let row_len = r.width() as usize * px;
         let src = pixels(layer);
         let dst = pixels_mut(&mut snap);
         for y in 0..r.height() as usize {
-            let s = (r.top as usize + y) * src_rb + r.left as usize * 4;
+            let s = (r.top as usize + y) * src_rb + r.left as usize * px;
             let d = y * dst_rb;
             dst[d..d + row_len].copy_from_slice(&src[s..s + row_len]);
         }
@@ -560,7 +523,7 @@ mod tests {
         let fx = solid_base(10, 10, Color::RED);
         let mut d = CaptureDocument::new(10, 10);
         let all = rect_path(0.0, 0.0, 10.0, 10.0);
-        d.apply_effect(&fx, &all, None);
+        d.apply_effect(&into_image(fx), &all, None);
         d.erase_effects(&rect_path(0.0, 0.0, 5.0, 10.0), None);
         let out = d.render_composite(&base);
         assert_eq!(px(&out, 2, 5), [0, 255, 0, 255]);
@@ -573,9 +536,9 @@ mod tests {
         let mut white = Paint::default();
         white.set_color(Color::WHITE);
         d.commit_stroke(&rect_path(0.0, 0.0, 4.0, 4.0), &white, None);
-        // 50% grey coverage removes half the alpha.
-        let cov = solid_base(4, 4, Color::from_rgb(128, 128, 128));
-        d.erase_paint_coverage(&cov, 0, 0, None);
+        let cov = new_mask(4, 4);
+        cov.erase_color(Color::from_argb(128, 0, 0, 0));
+        d.erase_paint_coverage(&into_image(cov), (0, 0), None);
         let a = px(d.layer(Layer::Paint).unwrap(), 1, 1)[3];
         assert!((125..=129).contains(&a), "alpha {a}");
     }

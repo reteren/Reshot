@@ -1,7 +1,7 @@
 //! Modeless VGUI panel for keeping either, both, or neither recorded audio track.
 
 use reshot_core::i18n::tr;
-use gpui::{
+use gpui_kit::{
     App, AppContext, Context, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Window, WindowHandle,
     div, px, rgb, rgba, svg,
@@ -59,12 +59,12 @@ impl TrackPrompt {
             bottom,
         };
         let handle = cx
-            .open_window(
+            .open_window_sync(
                 winutil::popup_options(winutil::logical(rect, scale), true),
                 |window, cx| {
                     cx.new(|cx| {
                         let focus = cx.focus_handle();
-                        window.focus(&focus);
+                        window.focus(&focus, cx);
                         cx.on_release(|this: &mut TrackPrompt, cx| {
                             if !this.done {
                                 super::decide(this.id, Decision {
@@ -181,7 +181,7 @@ impl Render for TrackPrompt {
                     .justify_between()
                     .child(
                         div()
-                            .flex_grow()
+                            .flex_grow_1()
                             .mt(px(2.))
                             .text_size(px(10.))
                             .line_height(px(12.5))

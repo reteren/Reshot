@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
     App, AppContext, AsyncApp, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, WindowHandle, div, px, relative, rgb, rgba, svg,
 };
@@ -122,7 +122,7 @@ pub fn on_available(cx: &mut App) {
     if crate::app::is_busy(cx) {
         cx.spawn(async move |cx: &mut AsyncApp| {
             cx.background_executor().timer(BUSY_RETRY).await;
-            let _ = cx.update(on_available);
+            cx.update(on_available);
         })
         .detach();
         return;
@@ -204,7 +204,7 @@ impl UpdatePopup {
         // Not focused: it comes up while the user is busy with something else, and must not
         // take the keyboard from it.
         let handle = cx
-            .open_window(winutil::popup_options(winutil::logical(rect, scale), false), |_, cx| {
+            .open_window_sync(winutil::popup_options(winutil::logical(rect, scale), false), |_, cx| {
                 cx.new(|_| UpdatePopup { release, installation, stage: Stage::Offer, cancel: Default::default() })
             })
             .map_err(|e| log::error!("Update: could not open the offer: {e}"))
@@ -413,7 +413,7 @@ impl Render for UpdatePopup {
                     .items_center()
                     .justify_between()
                     .child(
-                        div().flex_grow().mt(px(2.)).text_size(px(10.)).line_height(px(12.5)).font_weight(FontWeight::BOLD)
+                        div().flex_grow_1().mt(px(2.)).text_size(px(10.)).line_height(px(12.5)).font_weight(FontWeight::BOLD)
                             .child(tr("RESHOT UPDATE")),
                     )
                     .child(

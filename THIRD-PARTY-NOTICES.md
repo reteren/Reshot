@@ -16,6 +16,15 @@ The build scripts and package provenance are available from
 [pinned release page](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-07-31-14-10).
 Accordingly, the corresponding source for the FFmpeg binary Reshot ships is available there.
 
+## GPUI
+
+The application windows are drawn with GPUI 0.3.0 by Zed Industries
+([zed-industries/gpui](https://github.com/zed-industries/gpui)), licensed under the
+[Apache License, Version 2.0](third_party/gpui/LICENSE-APACHE). Reshot builds a modified copy,
+kept in `third_party`; the changes are listed in
+[third_party/gpui/NEMORA.md](third_party/gpui/NEMORA.md) and
+[third_party/RESHOT.md](third_party/RESHOT.md).
+
 ## Roboto
 
 The Rust build embeds Roboto 3.015 (Thin, Light, Regular and Bold), Copyright 2011 The

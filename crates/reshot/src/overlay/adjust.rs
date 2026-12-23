@@ -3,7 +3,7 @@
 //! wheel moves, a small readout under the pointer shows the value, the way a painting program
 //! does.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, ScrollWheelEvent, Styled, Window, div, px};
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, ScrollEvent, Styled, Window, div, px};
 use reshot_core::i18n::tr;
 
 use super::Overlay;
@@ -53,13 +53,13 @@ impl Overlay {
 
     /// The wheel while S, F or R is held: one notch moves size by about a tenth (at least
     /// 1 px), opacity and hardness by 5 %.
-    pub(crate) fn adjust_wheel(&mut self, e: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn adjust_wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(adjust), Some(tool)) = (self.adjust, self.tool()) else { return };
         let dy = f32::from(e.delta.pixel_delta(window.line_height()).y);
         if dy == 0.0 {
             return;
         }
-        let (value, _, _) = self.panel.slider_value(adjust.slider, self.editor.settings(tool));
+        let (value, _, _) = self.panel.slider_value(adjust.slider, tool, self.editor.settings(tool));
         let step = match adjust.slider {
             Slider::Size => (value * 0.1).round().max(1.0),
             Slider::Opacity | Slider::Hardness => 5.0,
@@ -75,7 +75,7 @@ impl Overlay {
         let adjust = self.adjust.filter(|a| a.shown)?;
         let tool = self.tool()?;
         let c = self.cursor.or(self.hover)?;
-        let (value, min, max) = self.panel.slider_value(adjust.slider, self.editor.settings(tool));
+        let (value, min, max) = self.panel.slider_value(adjust.slider, tool, self.editor.settings(tool));
         let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0);
         let (name, shown) = match adjust.slider {
             Slider::Size => (tr("Size"), format!("{} px", value.round() as i32)),
@@ -111,7 +111,7 @@ impl Overlay {
                             .left(px(1.))
                             .top(px(1.))
                             .bottom(px(1.))
-                            .w(gpui::relative(fraction * 0.98))
+                            .w(gpui_kit::relative(fraction * 0.98))
                             .bg(theme::accent()),
                     ),
                 )

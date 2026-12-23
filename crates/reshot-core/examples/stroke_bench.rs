@@ -77,12 +77,9 @@ fn main() {
     let mut extend_ms = 0.0;
     for p in &moves[1..] {
         let started = Instant::now();
-        let before = editor.live_bounds();
         editor.extend(*p);
         extend_ms += started.elapsed().as_secs_f64() * 1000.0;
-        let after = editor.live_bounds();
-        let damage = [before, after].into_iter().flatten().reduce(|a, b| IRect::join(&a, &b));
-        if let Some(d) = damage {
+        for d in editor.live_damage() {
             tiles += repaint(&mut editor, d);
         }
         times.push(started.elapsed().as_secs_f64() * 1000.0);
