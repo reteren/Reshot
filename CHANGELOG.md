@@ -55,6 +55,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **Recordings carry complete colour tags.** The BT.709 primaries and transfer were left unknown,
   so a player could show slightly different colours.
 - **A capture survives a lost graphics device**: it is tried again with a new one.
+- **A recording starts on a busy computer too.** It was given up when the screen capture took
+  longer than 1.2 seconds to set up; the limit is now 5 seconds.
+- **The screen capture no longer depends on another thread keeping COM running.** Windows could
+  unload the capture classes between two captures, and the second one crashed. Only the tests are
+  known to have hit this: in Reshot itself the window thread keeps COM running.
 - **The bare desktop is no longer taken for a fullscreen game** when no window is open.
 
 ## [1.4.5] - Unreleased (test build)

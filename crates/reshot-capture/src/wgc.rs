@@ -18,6 +18,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
@@ -32,6 +33,9 @@ use crate::{
 };
 
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_millis(1200);
+/// For the device and the session of a stream. A busy computer takes longer than for a frame,
+/// and giving up gains nothing: the thread that makes them is waited for either way.
+const STREAM_START_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A monitor-sized, top-down BGRA8 stream frame.
 #[derive(Debug)]
@@ -148,10 +152,7 @@ impl Drop for Nv12MonitorStream {
 }
 
 pub(crate) fn start_nv12_stream(monitor: Monitor, crop: Crop) -> Result<Nv12MonitorStream> {
-    if !GraphicsCaptureSession::IsSupported()? {
-        bail!("Windows.Graphics.Capture is unsupported");
-    }
-    request_borderless_access();
+    ensure_supported()?;
     let info = monitor.info.clone();
     let handle = monitor.handle.0 as isize;
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -179,7 +180,7 @@ pub(crate) fn start_nv12_stream(monitor: Monitor, crop: Crop) -> Result<Nv12Moni
                 unsafe { windows::Win32::System::WinRT::RoUninitialize() };
             }
         })?;
-    match ready_rx.recv_timeout(FIRST_FRAME_TIMEOUT) {
+    match ready_rx.recv_timeout(STREAM_START_TIMEOUT) {
         Ok(Ok(wake)) => Ok(Nv12MonitorStream {
             monitor: monitor.info,
             left: crop.left,
@@ -309,10 +310,7 @@ fn bgra_to_nv12(bgra: &[u8], source_width: u32, source_height: u32, crop: Crop) 
 }
 
 pub(crate) fn start_stream(monitor: Monitor) -> Result<MonitorStream> {
-    if !GraphicsCaptureSession::IsSupported()? {
-        bail!("Windows.Graphics.Capture is unsupported");
-    }
-    request_borderless_access();
+    ensure_supported()?;
     let info = monitor.info.clone();
     let handle = monitor.handle.0 as isize;
     let (frames_tx, frames_rx) = mpsc::sync_channel(2);
@@ -342,7 +340,7 @@ pub(crate) fn start_stream(monitor: Monitor) -> Result<MonitorStream> {
             }
         }
     });
-    match ready_rx.recv_timeout(FIRST_FRAME_TIMEOUT) {
+    match ready_rx.recv_timeout(STREAM_START_TIMEOUT) {
         Ok(Ok(wake)) => Ok(MonitorStream {
             monitor: monitor.info,
             receiver: frames_rx,
@@ -416,10 +414,7 @@ fn stream_worker(
 }
 
 pub(crate) fn snapshot(d3d: &D3d, monitors: &[Monitor]) -> Result<CapturedFrame> {
-    if !GraphicsCaptureSession::IsSupported()? {
-        bail!("Windows.Graphics.Capture is unsupported");
-    }
-    request_borderless_access();
+    ensure_supported()?;
     let foreground = unsafe { GetForegroundWindow() };
     // Every monitor's session is started before the first one is waited for.
     let started: Vec<_> = monitors
@@ -570,8 +565,32 @@ impl Drop for Session {
     }
 }
 
+/// Keeps COM running for the rest of the process. The `windows` crate remembers the factory of
+/// each WinRT class it has used, and Windows unloads those when the last thread that started COM
+/// ends: a sound source stopping was enough to make the next capture call freed memory.
+fn hold_com() {
+    static HOLD: Once = Once::new();
+    HOLD.call_once(|| {
+        // SAFETY: Callable from any thread. The cookie is dropped on purpose: never released.
+        if let Err(error) = unsafe { CoIncrementMTAUsage() } {
+            log::warn!("CoIncrementMTAUsage: {error}");
+        }
+    });
+}
+
+/// Comes before every other use of the capture classes.
+fn ensure_supported() -> Result<()> {
+    hold_com();
+    if !GraphicsCaptureSession::IsSupported()? {
+        bail!("Windows.Graphics.Capture is unsupported");
+    }
+    request_borderless_access();
+    Ok(())
+}
+
 /// Ask Windows once for borderless capture access. The grant persists for the process.
 pub fn request_borderless_access() {
+    hold_com();
     static REQUEST: Once = Once::new();
     REQUEST.call_once(|| {
         thread::spawn(|| {

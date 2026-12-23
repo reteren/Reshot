@@ -270,6 +270,9 @@ on very large strokes.
   with a DRM flag may come back black, which is a platform limitation.
 - The yellow Windows capture border is disabled through `IsBorderRequired = false`, which
   needs the Windows 11 SDK projection and a borderless access request.
+- `reshot-capture` holds COM for the life of the process (`hold_com`). The `windows` crate
+  keeps the factory of each WinRT class it has used, and Windows unloads the classes when the
+  last thread that started COM ends; the kept factory then points at freed memory.
 
 ## 7. Zero background cost
 
