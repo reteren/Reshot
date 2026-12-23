@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["third_party"]
 
 [workspace.package]
-version = "1.4.5"
+version = "1.4.6"
 edition = "2024"
 license = "MIT"
 # gpui 0.3.0 uses `str::trim_prefix`; rust-toolchain.toml pins the compiler.
