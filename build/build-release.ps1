@@ -65,13 +65,33 @@ if ((Get-FileHash -LiteralPath $ffmpegExe -Algorithm SHA256).Hash.ToLowerInvaria
     Fail 'FFmpeg SHA-256 mismatch; refusing to build or package this binary.'
 }
 
+# rustc writes the full path of every source file into the executable, and the crates lie under
+# the user's folder: whoever has the file could read the account name of whoever built it. Of
+# several matches the last one counts. From Rust 1.101 `trim-paths` in Cargo.toml does this.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+$noPrivatePaths = "build.rustflags=['--remap-path-prefix=$env:USERPROFILE=/home', " +
+    "'--remap-path-prefix=$cargoHome=/cargo', '--remap-path-prefix=$repo=/reshot']"
+
 Step 'Running tests'
-cargo test --manifest-path (Join-Path $repo 'Cargo.toml') --workspace --release --locked
+cargo test --config $noPrivatePaths --manifest-path (Join-Path $repo 'Cargo.toml') --workspace --release --locked
 if ($LASTEXITCODE -ne 0) { Fail 'Tests failed; refusing to package.' }
 
 Step 'Building reshot.exe (release)'
-cargo build --manifest-path (Join-Path $repo 'Cargo.toml') -p reshot --release --locked
+cargo build --config $noPrivatePaths --manifest-path (Join-Path $repo 'Cargo.toml') -p reshot --release --locked
 if ($LASTEXITCODE -ne 0) { Fail 'cargo build failed.' }
+
+# The flags above are ignored when RUSTFLAGS is set, and do not cover C++ code. Without the zero
+# bytes UTF-16 text reads like the rest.
+$builtExe = [IO.File]::ReadAllBytes((Join-Path $repo 'target/release/reshot.exe'))
+$builtText = [Text.Encoding]::GetEncoding(28591).GetString($builtExe).Replace("`0", '')
+foreach ($private in $env:USERPROFILE, $repo) {
+    foreach ($spelling in $private, $private.Replace('\', '/')) {
+        if ($builtText.IndexOf($spelling, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            Fail "reshot.exe contains the path $spelling of this computer; refusing to package."
+        }
+    }
+}
+Write-Host '  no paths of this computer in reshot.exe'
 
 Copy-Item (Join-Path $repo 'target/release/reshot.exe') (Join-Path $stage 'reshot.exe') -Force
 Copy-Item $ffmpegExe (Join-Path $stage 'ffmpeg.exe') -Force

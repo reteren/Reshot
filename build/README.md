@@ -33,6 +33,10 @@ pwsh build/build-release.ps1 -Version 1.0.1     # override the version
 pwsh build/build-release.ps1 -SkipFfmpeg        # verify and reuse build/ffmpeg/ffmpeg.exe
 ```
 
+The script keeps the paths of the computer it runs on, and with them the account name, out of
+`reshot.exe`, and refuses to package one that contains them. A plain `cargo build --release`
+does not do this, so publish only what the script made.
+
 `build-release.ps1` runs `fetch-ffmpeg.ps1` by default. Run the fetcher by itself when
 you need to pre-populate or verify the binary:
 
