@@ -3,58 +3,59 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
-## [1.4.6] - Unreleased (test build)
+## [1.4.6] - 2026-12-23
 
 ### Added
 
-- A text can be moved by any part of it at any time, also while it is being typed, and resized
-  by its corners. The arrow keys move a selected text by 1 px, with Shift by 10 px.
-- Editing a text works as in any text field: a caret that goes where you click, selection with
-  the mouse and Shift, word steps with Ctrl, cut, copy and paste, undo within the text. A
-  double-click selects a word, a triple click everything.
-- Hide cursor movement from other applications (Settings ▸ Overlay, available when "Hide
-  the overlay from other applications" is on): freezes the system cursor in place on screen
-  shares and recordings via `ClipCursor` while reading raw mouse input (`WM_INPUT`) and
-  drawing a virtual cursor inside the hidden overlay. On exit, the real cursor resumes from
-  the exact point where it froze.
-- The last text style is used again in the next capture while Reshot runs.
-- Lists in the settings scroll smoothly, and the middle mouse button scrolls them too.
+- **A text can be moved, resized and edited at any time.** Drag it by any part, also while it is
+  being typed; the corners resize it, and the arrow keys move a selected text by 1 px, with Shift
+  by 10 px. Typing works as in any text field: a click places the caret, the mouse or Shift
+  selects, Ctrl steps by words, and cut, copy, paste and undo work within the text. The last style
+  is used again in the next capture while Reshot runs.
+- **The cursor can stand still for everyone else.** Settings ▸ Overlay ▸ "Hide cursor movement
+  from other applications", available together with "Hide the overlay from other applications":
+  screen shares and recordings show the system cursor in one place while the overlay draws its
+  own. On exit the real cursor goes on from where it stopped.
+- **Lists in the settings scroll smoothly**, and the middle mouse button scrolls them too.
 
 ### Changed
 
-- Text size is the height of the letters in pixels, 24 by default. Clicking away from a text
-  finishes it; the next click starts another.
-- Copy, Save and Google Lens hide the overlay at once and finish in the background. The overlay
-  returns with its edits only if that fails.
-- A recording is saved in the background too, so the next capture need not wait for it.
-- Drawing on large desktops is faster. At 4480x1440 a frame of a long brush stroke takes 0.9 ms
-  instead of 6.4 ms, a blur stroke 1.0 instead of 4.1, erasing 0.9 instead of 3.8 and the
-  eyedropper 1.0 instead of 6.8.
-- The screen freezes sooner: the graphics device is prepared while the hotkey is still down,
-  which takes the capture of a 5360x1554 desktop from about 130 ms to 28 ms.
-- Settings ▸ Overlay ▸ Screen sharing has one short line of explanation per option.
-- The windows are built on GPUI Kit with a fork of GPUI kept in `third_party`. A window that
-  shows nothing new no longer draws frames. Building Reshot needs Rust 1.100.1.
+- **Drawing on large desktops is several times faster.** The overlay redraws only the parts an
+  edit changed. Measured at 4480x1440 on one machine, per frame: a long brush stroke 0.9 ms
+  instead of 6.4, blur 1.0 instead of 4.1, erasing 0.9 instead of 3.8, the eyedropper 1.0 instead
+  of 6.8.
+- **The screen freezes sooner after the hotkey.** The graphics device is prepared while the key
+  is still down, which takes the capture of a 5360x1554 desktop from about 130 ms to 28 ms.
+- **Copy, Save and Google Lens close the overlay at once** and finish in the background. The
+  overlay returns with its edits only if that fails. Recordings are saved in the background too,
+  so the next capture need not wait.
+- **Text size is the height of the letters in pixels**, 24 by default. Clicking away from a text
+  finishes it, and the next click starts another.
+- **The screen sharing options are explained in one short line each.**
+- **Building from source needs Rust 1.100.1.** The windows are built on GPUI Kit with a fork of
+  GPUI kept in `third_party`. rustup installs the version named in `rust-toolchain.toml` by itself.
 
 ### Fixed
 
-- Long recordings could be lost on stop. The encoder had one second to finish before it was
-  killed, while it rewrote the whole file to move its index to the front. The video is now
-  written in fragments that play whatever happens, and the encoder has 20 seconds. If the sound
-  cannot be added the video is saved without it, and if that fails too it is kept in `%TEMP%`.
-- When "Hide the overlay from other applications" is on, the overlay no longer switches the
-  system cursor to a crosshair, I-beam, hand or resize arrows, which previously remained
-  visible on screen shares despite `WDA_EXCLUDEFROMCAPTURE`.
-- Recordings carry the complete BT.709 colour tags. Primaries and transfer were left unknown, so a
-  player could show slightly different colours.
-- The settings window can be dragged by the whole strip above the tabs, not only by the line of
-  its title.
-- A Windows border and shadow no longer appear around the recorded area.
-- Closing the overlay with Alt+F4 left the hotkey dead until Reshot was restarted.
-- A file name template without the time overwrote the previous screenshot or recording. A taken
-  name now gets a number.
-- A capture that fails because the graphics device was lost is tried again with a new one.
-- With no windows open, the desktop was taken for a fullscreen game.
+- **Long recordings are no longer lost on stop.** The encoder had one second to finish before it
+  was killed, while it rewrote the whole file to move its index to the front. The video is now
+  written in fragments that play even if the encoder dies, and the encoder has 20 seconds. If the
+  sound cannot be added, the video is saved without it; if that fails too, it stays in `%TEMP%`.
+- **Files no longer overwrite each other.** With a file name template that has no time in it, a
+  new screenshot or recording replaced the previous one. A taken name now gets a number.
+- **The hotkey works again after Alt+F4.** Closing the overlay that way left Reshot believing it
+  was still open until a restart.
+- **The hidden overlay no longer gives itself away by the cursor.** With "Hide the overlay from
+  other applications" on, it still switched the system cursor to a crosshair, an I-beam, a hand or
+  resize arrows, which screen shares showed.
+- **The recorded area has no Windows border around it.** Windows drew the frame and shadow of a
+  normal window around Reshot's corner brackets.
+- **The settings window can be dragged by the whole strip above the tabs**, not only by the line
+  of its title.
+- **Recordings carry complete colour tags.** The BT.709 primaries and transfer were left unknown,
+  so a player could show slightly different colours.
+- **A capture survives a lost graphics device**: it is tried again with a new one.
+- **The bare desktop is no longer taken for a fullscreen game** when no window is open.
 
 ## [1.4.5] - Unreleased (test build)
 
