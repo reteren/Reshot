@@ -365,7 +365,9 @@ impl SettingsWindow {
                     .child(separator())
                     .child(para(tr("Screen sharing:")))
                     .child(self.check(Toggle::HideOverlay, tr("Hide the overlay from other applications"), true, cx))
-                    .child(hint(tr("Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way."))),
+                    .child(hint(tr("Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.")))
+                    .child(self.check(Toggle::HideCursorMovement, tr("Hide cursor movement from other applications"), self.draft.overlay.hide_from_capture, cx))
+                    .child(hint(tr("Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze."))),
             )
     }
 

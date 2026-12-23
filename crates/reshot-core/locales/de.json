@@ -139,6 +139,8 @@
   "Screen sharing:": "Bildschirmfreigabe:",
   "Hide the overlay from other applications": "Overlay vor anderen Anwendungen verbergen",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Aus, damit eine Bildschirmfreigabe, ein Anruf oder ein fremder Rekorder das eingefrorene Bild, die Auswahl und alles darauf Gezeichnete zeigt. Eingeschaltet ist das Overlay nur auf Ihrem Bildschirm sichtbar – alle anderen sehen weiter den echten Desktop. Reshots eigene Aufnahmen enthalten das Overlay in keinem Fall.",
+  "Hide cursor movement from other applications": "Mausbewegungen vor anderen Anwendungen verbergen",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Hält den Systemcursor bei Bildschirmfreigaben und Aufnahmen an derselben Stelle fest, während Sie im verborgenen Overlay mit einem virtuellen Cursor arbeiten. Nach dem Beenden setzt der Cursor genau dort wieder an.",
   "Folders:": "Ordner:",
   "Screenshots": "Screenshots",
   "Videos": "Videos",

@@ -901,10 +901,10 @@ impl Overlay {
     /// `screen` the monitor rect, both logical.
     pub(super) fn render_settings(
         &mut self,
-        toolbar_x: f32,
-        toolbar_y: f32,
+        (toolbar_x, toolbar_y): (f32, f32),
         toolbar_h: f32,
         screen: Bounds<Pixels>,
+        chrome: &mut Vec<reshot_core::skia::Rect>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -932,6 +932,10 @@ impl Overlay {
         }
         let strip_y = strip_closed + (open_top - strip_closed) * progress;
         let panel_h = height * progress;
+        chrome.push(reshot_core::skia::Rect::from_xywh(x, strip_y, PANEL_WIDTH, STRIP_HEIGHT));
+        if panel_h > 0.5 {
+            chrome.push(reshot_core::skia::Rect::from_xywh(x, strip_y + STRIP_HEIGHT, PANEL_WIDTH, panel_h));
+        }
 
         let strip = div()
             .id("settings-strip")
@@ -993,7 +997,11 @@ impl Overlay {
         let dropdown = (progress >= 1.0)
             .then(|| self.font_dropdown(cx))
             .flatten()
-            .map(|d| div().absolute().left(px(x + 10.0 + 88.0)).top(px(strip_y + STRIP_HEIGHT + 10.0 + 26.0 + 25.0)).child(d));
+            .map(|d| {
+                let (dx, dy) = (x + 10.0 + 88.0, strip_y + STRIP_HEIGHT + 10.0 + 26.0 + 25.0);
+                chrome.push(reshot_core::skia::Rect::from_xywh(dx, dy, PANEL_WIDTH - 20.0 - 88.0, 260.0));
+                div().absolute().left(px(dx)).top(px(dy)).child(d)
+            });
 
         Some(div().absolute().size_full().child(strip).children(panel).children(dropdown).into_any_element())
     }

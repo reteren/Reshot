@@ -139,6 +139,8 @@
   "Screen sharing:": "Дељење екрана:",
   "Hide the overlay from other applications": "Сакриј преклоп од других апликација",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Искључено, па дељење екрана, позив или туђи снимач приказују замрзнути кадар, избор и све што на њему цртате. Када се укључи, преклоп је видљив само на вашем екрану — остали и даље виде прави радни простор. Сопствени снимци програма Reshot никада не садрже преклоп.",
+  "Hide cursor movement from other applications": "Sakrij kretanje kursora od drugih aplikacija",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Drži sistemski kursor zamrznutim na mestu na deljenju ekrana i snimcima dok radite sa virtuelnim kursorom unutar skrivenog sloja. Kada završite, kursor nastavlja sa mesta gde je stao.",
   "Folders:": "Фасцикле:",
   "Screenshots": "Снимци екрана",
   "Videos": "Видео записи",

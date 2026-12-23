@@ -163,6 +163,8 @@ pub struct Overlay {
     /// a legitimate state, not a stuck one.
     pub exporting: bool,
     closing: bool,
+    /// Shared virtual cursor when `hide_from_capture && hide_cursor_movement` is active.
+    pub(super) virtual_cursor: Option<Arc<reshot_platform::cursor_freeze::VirtualCursor>>,
 }
 
 impl Overlay {
@@ -209,6 +211,24 @@ impl Overlay {
         };
         let handle = cx
             .open_window(options, move |window, cx| {
+                // Apply capture exclusion and cursor policy before the first frame or WM_SETCURSOR
+                // so a hidden overlay never flashes on a screen share or switches to a crosshair.
+                let mut virtual_cursor = None;
+                if let Some(h) = winutil::hwnd(window) {
+                    if settings.overlay.hide_from_capture {
+                        win::exclude_from_capture(h, true);
+                        if settings.overlay.hide_cursor_movement {
+                            virtual_cursor = reshot_platform::cursor_freeze::install(h, r);
+                            if virtual_cursor.is_none() {
+                                win::use_arrow_cursor(h);
+                            }
+                        } else {
+                            win::use_arrow_cursor(h);
+                        }
+                    } else {
+                        win::use_outlined_crosshair(h);
+                    }
+                }
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
                     window.focus(&focus);
@@ -254,6 +274,7 @@ impl Overlay {
                         notice: None,
                         exporting: false,
                         closing: false,
+                        virtual_cursor,
                     };
                     overlay.panel.load(overlay.editor.settings(DrawTool::Brush));
                     overlay
@@ -263,27 +284,27 @@ impl Overlay {
             .ok()?;
 
         // Placement and focus run after this update returns; see `winutil::after_update`.
-        let (hwnd, hide) = handle
+        let (hwnd, virtual_cursor) = handle
             .update(cx, |this, window, _| {
                 this.scale = window.scale_factor();
-                (winutil::hwnd(window), this.settings.overlay.hide_from_capture)
+                (winutil::hwnd(window), this.virtual_cursor.clone())
             })
             .ok()?;
         if let Some(h) = hwnd {
             let raw = h.0 as isize;
+            let vc_after = virtual_cursor.clone();
             winutil::after_update(cx, move || {
                 let h = win::hwnd(raw);
-                win::use_outlined_crosshair(h);
                 win::place_topmost(h, r);
-                if hide {
-                    win::exclude_from_capture(h, true);
-                }
                 // The invasive tier gets its single shot here, over a game only.
                 let won = win::force_foreground(h, game);
+                if let Some(vc) = &vc_after {
+                    vc.reapply_clip();
+                }
                 log::info!("Overlay shown over {}; foreground = {}.", if game { "a game" } else { "desktop" }, if won { "ours" } else { "theirs" });
             });
             if game {
-                winutil::keep_over_game(cx, handle, raw);
+                winutil::keep_over_game(cx, handle, raw, virtual_cursor);
             }
         }
         Some(handle)
@@ -375,6 +396,9 @@ impl Overlay {
             return;
         }
         self.closing = true;
+        if let Some(vc) = &self.virtual_cursor {
+            vc.release();
+        }
         self.surface.release(window);
         let _ = window.drop_image(self.frame_image.clone());
         window.remove_window();
@@ -964,6 +988,9 @@ impl Overlay {
                 // Hidden while the clipboard is written so the editor appears to close
                 // instantly; the selection comes back with a reason if the copy fails.
                 self.exporting = true;
+                if let Some(vc) = &self.virtual_cursor {
+                    vc.release();
+                }
                 let hwnd = winutil::hwnd(window).map(|h| h.0 as isize);
                 if let Some(raw) = hwnd {
                     winutil::after_update(cx, move || win::show(win::hwnd(raw), false));
@@ -1019,6 +1046,9 @@ impl Overlay {
                 // Hidden first: the overlay is topmost over every monitor and would cover the
                 // browser. It comes back with a reason if the browser cannot be opened.
                 self.exporting = true;
+                if let Some(vc) = &self.virtual_cursor {
+                    vc.release();
+                }
                 let hwnd = winutil::hwnd(window).map(|h| h.0 as isize);
                 if let Some(raw) = hwnd {
                     winutil::after_update(cx, move || win::show(win::hwnd(raw), false));

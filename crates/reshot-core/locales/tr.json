@@ -139,6 +139,8 @@
   "Screen sharing:": "Ekran paylaşımı:",
   "Hide the overlay from other applications": "Katmanı diğer uygulamalardan gizle",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Kapalı, böylece ekran paylaşımı, bir arama veya başkasının kaydedicisi donmuş kareyi, seçimi ve üzerine çizdiğiniz her şeyi gösterir. Açıkken katman yalnızca sizin ekranınızda görünür — diğerleri gerçek masaüstünü görmeye devam eder. Reshot'un kendi kayıtları katmanı hiçbir durumda içermez.",
+  "Hide cursor movement from other applications": "İmleç hareketlerini diğer uygulamalardan gizle",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Gizli katman içinde sanal imleçle çalışırken ekran paylaşımı ve kayıtlarda sistem imlecini olduğu yerde sabit tutar. İşiniz bittiğinde imleç donduğu noktadan devam eder.",
   "Folders:": "Klasörler:",
   "Screenshots": "Ekran görüntüleri",
   "Videos": "Videolar",

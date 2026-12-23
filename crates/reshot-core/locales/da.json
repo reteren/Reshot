@@ -139,6 +139,8 @@
   "Screen sharing:": "Skærmdeling:",
   "Hide the overlay from other applications": "Skjul overlayet for andre programmer",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Fra, så skærmdeling, et opkald eller en andens optager viser det frosne billede, markeringen og alt, hvad du tegner på det. Til er overlayet kun synligt på din skærm — alle andre ser fortsat det rigtige skrivebord. Reshots egne optagelser indeholder aldrig overlayet.",
+  "Hide cursor movement from other applications": "Skjul markørbevægelser for andre programmer",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Holder systemmarkøren fastfrosset på skærmdelinger og optagelser, mens du arbejder med en virtuel markør i det skjulte overlejringsvindue. Når du er færdig, fortsætter markøren fra det punkt, hvor den frøs.",
   "Folders:": "Mapper:",
   "Screenshots": "Skærmbilleder",
   "Videos": "Videoer",

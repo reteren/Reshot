@@ -118,3 +118,110 @@ impl ChromeScene {
         }
     }
 }
+
+/// Cursor drawn inside the capture-excluded overlay when the OS cursor is frozen in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VirtualCursorKind {
+    Arrow,
+    Crosshair,
+    IBeam,
+    ResizeNS,
+    ResizeEW,
+    ResizeNWSE,
+    ResizeNESW,
+}
+
+/// Paints a crisp virtual cursor with a black outline and white core so it stays visible over
+/// any frozen screenshot while remaining invisible to screen shares (`WDA_EXCLUDEFROMCAPTURE`).
+pub fn paint_virtual_cursor(at: Point<Pixels>, kind: VirtualCursorKind, window: &mut Window) {
+    let black = rgba(0x000000FF);
+    let white = rgba(0xFFFFFFFF);
+    let fill_quad = |x: f32, y: f32, w: f32, h: f32, color: Rgba, window: &mut Window| {
+        let b = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        window.paint_quad(quad(b, px(0.), color, Edges::all(px(0.)), rgba(0x00000000), BorderStyle::Solid));
+    };
+    let (cx, cy) = (f32::from(at.x).round(), f32::from(at.y).round());
+
+    match kind {
+        VirtualCursorKind::Crosshair => {
+            let arm = 12.0;
+            let len = arm * 2.0 + 1.0;
+            fill_quad(cx - 1.0, cy - arm - 1.0, 3.0, len + 2.0, black, window);
+            fill_quad(cx - arm - 1.0, cy - 1.0, len + 2.0, 3.0, black, window);
+            fill_quad(cx, cy - arm, 1.0, len, white, window);
+            fill_quad(cx - arm, cy, len, 1.0, white, window);
+        }
+        VirtualCursorKind::IBeam => {
+            let h = 8.0;
+            let cap = 3.0;
+            fill_quad(cx - cap - 1.0, cy - h - 1.0, cap * 2.0 + 3.0, 3.0, black, window);
+            fill_quad(cx - cap - 1.0, cy + h - 1.0, cap * 2.0 + 3.0, 3.0, black, window);
+            fill_quad(cx - 1.0, cy - h - 1.0, 3.0, h * 2.0 + 3.0, black, window);
+            fill_quad(cx - cap, cy - h, cap * 2.0 + 1.0, 1.0, white, window);
+            fill_quad(cx - cap, cy + h, cap * 2.0 + 1.0, 1.0, white, window);
+            fill_quad(cx, cy - h, 1.0, h * 2.0 + 1.0, white, window);
+        }
+        VirtualCursorKind::Arrow => {
+            const PTS: [(f32, f32); 7] = [
+                (0.0, 0.0),
+                (0.0, 16.5),
+                (4.0, 12.8),
+                (7.0, 18.8),
+                (9.2, 17.7),
+                (6.3, 11.8),
+                (11.6, 11.8),
+            ];
+            let pts: Vec<_> = PTS.iter().map(|&(dx, dy)| point(px(cx + dx), px(cy + dy))).collect();
+            let mut outline = PathBuilder::stroke(px(2.4));
+            outline.add_polygon(&pts, true);
+            if let Ok(path) = outline.build() {
+                window.paint_path(path, black);
+            }
+            let mut fill = PathBuilder::fill();
+            fill.add_polygon(&pts, true);
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, white);
+            }
+        }
+        VirtualCursorKind::ResizeEW
+        | VirtualCursorKind::ResizeNS
+        | VirtualCursorKind::ResizeNWSE
+        | VirtualCursorKind::ResizeNESW => {
+            let angle = match kind {
+                VirtualCursorKind::ResizeEW => 0.0_f32,
+                VirtualCursorKind::ResizeNS => std::f32::consts::FRAC_PI_2,
+                VirtualCursorKind::ResizeNWSE => std::f32::consts::FRAC_PI_4,
+                VirtualCursorKind::ResizeNESW => -std::f32::consts::FRAC_PI_4,
+                _ => 0.0,
+            };
+            let (sin, cos) = angle.sin_cos();
+            // Horizontal double-headed arrow centered on (0, 0), rotated to match the handle axis.
+            const ARROWS: [(f32, f32); 10] = [
+                (-9.5, 0.0),
+                (-4.5, -4.5),
+                (-4.5, -1.5),
+                (4.5, -1.5),
+                (4.5, -4.5),
+                (9.5, 0.0),
+                (4.5, 4.5),
+                (4.5, 1.5),
+                (-4.5, 1.5),
+                (-4.5, 4.5),
+            ];
+            let pts: Vec<_> = ARROWS
+                .iter()
+                .map(|&(x, y)| point(px(cx + x * cos - y * sin), px(cy + x * sin + y * cos)))
+                .collect();
+            let mut outline = PathBuilder::stroke(px(2.2));
+            outline.add_polygon(&pts, true);
+            if let Ok(path) = outline.build() {
+                window.paint_path(path, black);
+            }
+            let mut fill = PathBuilder::fill();
+            fill.add_polygon(&pts, true);
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, white);
+            }
+        }
+    }
+}

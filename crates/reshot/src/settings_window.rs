@@ -99,6 +99,7 @@ enum Toggle {
     Elevated,
     Updates,
     HideOverlay,
+    HideCursorMovement,
     Corners,
     VideoSystem,
     VideoMic,
@@ -368,7 +369,16 @@ impl SettingsWindow {
             Toggle::Elevated if d.autostart => d.autostart_elevated = !d.autostart_elevated,
             Toggle::Elevated => {}
             Toggle::Updates => d.update.auto = !d.update.auto,
-            Toggle::HideOverlay => d.overlay.hide_from_capture = !d.overlay.hide_from_capture,
+            Toggle::HideOverlay => {
+                d.overlay.hide_from_capture = !d.overlay.hide_from_capture;
+                if !d.overlay.hide_from_capture {
+                    d.overlay.hide_cursor_movement = false;
+                }
+            }
+            Toggle::HideCursorMovement if d.overlay.hide_from_capture => {
+                d.overlay.hide_cursor_movement = !d.overlay.hide_cursor_movement;
+            }
+            Toggle::HideCursorMovement => {}
             Toggle::Corners => d.video.corners.enabled = !d.video.corners.enabled,
             Toggle::VideoSystem => d.video.audio.system = !d.video.audio.system,
             Toggle::VideoMic => d.video.audio.mic = !d.video.audio.mic,
@@ -386,6 +396,7 @@ impl SettingsWindow {
             Toggle::Elevated => d.autostart_elevated,
             Toggle::Updates => d.update.auto,
             Toggle::HideOverlay => d.overlay.hide_from_capture,
+            Toggle::HideCursorMovement => d.overlay.hide_cursor_movement,
             Toggle::Corners => d.video.corners.enabled,
             Toggle::VideoSystem => d.video.audio.system,
             Toggle::VideoMic => d.video.audio.mic,

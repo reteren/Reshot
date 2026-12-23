@@ -66,6 +66,10 @@ section!(OverlaySettings {
     /// Off by default: someone screen sharing usually wants the other side to see what is
     /// being pointed at. Reshot's own recordings are unaffected either way.
     hide_from_capture: bool = false,
+    /// Freeze the system cursor at its entry point while the hidden overlay is open, driving
+    /// the overlay from raw mouse input and a virtual cursor drawn inside it. Ignored while
+    /// `hide_from_capture` is off.
+    hide_cursor_movement: bool = false,
 });
 
 section!(DimSettings {
@@ -318,6 +322,7 @@ mod tests {
         assert!(s.video.audio.mic);
         assert!(s.radial.click_to_choose);
         assert!(!s.overlay.hide_from_capture);
+        assert!(!s.overlay.hide_cursor_movement);
     }
 
     #[test]
@@ -343,6 +348,7 @@ mod tests {
         c.autostart = false;
         c.radial.click_to_choose = false;
         c.overlay.hide_from_capture = true;
+        c.overlay.hide_cursor_movement = true;
         svc.save();
 
         let mut again = SettingsService::new(&f);
@@ -352,6 +358,7 @@ mod tests {
         assert!(!s.autostart);
         assert!(!s.radial.click_to_choose);
         assert!(s.overlay.hide_from_capture);
+        assert!(s.overlay.hide_cursor_movement);
     }
 
     #[test]
@@ -391,6 +398,7 @@ mod tests {
             "\"clickToChoose\"",
             "\"overlay\"",
             "\"hideFromCapture\"",
+            "\"hideCursorMovement\"",
         ] {
             assert!(json.contains(key), "missing {key}");
         }

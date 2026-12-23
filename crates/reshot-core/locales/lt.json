@@ -139,6 +139,8 @@
   "Screen sharing:": "Ekrano bendrinimas:",
   "Hide the overlay from other applications": "Slėpti perdangą nuo kitų programų",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Išjungta, kad ekrano bendrinimas, skambutis ar kito asmens įrašymo programa rodytų sustabdytą kadrą, pažymėjimą ir viską, ką ant jo piešiate. Įjungus perdanga matoma tik jūsų ekrane — kiti ir toliau mato tikrąjį darbalaukį. Pačios Reshot įrašuose perdangos niekada nebūna.",
+  "Hide cursor movement from other applications": "Slėpti žymeklio judėjimą nuo kitų programų",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Ekrano bendrinimuose ir įrašuose išlaiko sistemos žymeklį sustingusį toje pačioje vietoje, kol paslėptame perdengime dirbate su virtualiu žymekliu. Baigus žymeklis tęsia judėjimą iš tos vietos, kur sustojo.",
   "Folders:": "Aplankai:",
   "Screenshots": "Ekrano kopijos",
   "Videos": "Vaizdo įrašai",

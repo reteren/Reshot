@@ -463,3 +463,91 @@ pub fn use_outlined_crosshair(hwnd: HWND) {
         let _ = SetWindowSubclass(hwnd, Some(proc), 0x5245_5348, 0);
     }
 }
+
+/// Keeps `hwnd` on the system arrow cursor, ignoring every `WM_SETCURSOR` change from the UI or
+/// frame hit-tests. Used when the overlay is excluded from screen capture: `WDA_EXCLUDEFROMCAPTURE`
+/// hides the window pixels but not the global hardware cursor, so switching to a crosshair,
+/// I-beam, hand or resize arrows would still reveal the overlay on a screen share.
+pub fn use_arrow_cursor(hwnd: HWND) {
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, LoadCursorW, SetCursor, WM_SETCURSOR};
+
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+        // SAFETY: checking window state and setting the shared stock arrow cursor.
+        unsafe {
+            if msg == WM_SETCURSOR && IsWindowEnabled(hwnd).as_bool() {
+                if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
+                    SetCursor(Some(arrow));
+                }
+                return LRESULT(1);
+            }
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
+    }
+    // SAFETY: subclassing our own window on its own thread and resetting the current cursor.
+    unsafe {
+        let _ = SetWindowSubclass(hwnd, Some(proc), 0x5245_5348, 0);
+        if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
+            SetCursor(Some(arrow));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn use_arrow_cursor_locks_wm_setcursor_while_enabled() {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetCursor, HTCLIENT, HTLEFT, IDC_ARROW, IDC_CROSS, LoadCursorW,
+            SendMessageW, SetCursor, WINDOW_EX_STYLE, WM_MOUSEMOVE, WM_SETCURSOR, WS_OVERLAPPED,
+        };
+        use windows::core::w;
+
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap();
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("reshot-cursor-test"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                Some(hinst.into()),
+                None,
+            )
+            .unwrap();
+            let arrow = LoadCursorW(None, IDC_ARROW).unwrap();
+            let cross = LoadCursorW(None, IDC_CROSS).unwrap();
+
+            use_arrow_cursor(hwnd);
+            assert_eq!(GetCursor(), arrow);
+
+            for hit in [HTCLIENT, HTLEFT] {
+                SetCursor(Some(cross));
+                let lp = LPARAM(((WM_MOUSEMOVE << 16) | (hit & 0xffff)) as isize);
+                let handled = SendMessageW(hwnd, WM_SETCURSOR, Some(WPARAM(hwnd.0 as usize)), Some(lp));
+                assert_eq!(handled.0, 1);
+                assert_eq!(GetCursor(), arrow);
+            }
+
+            // While disabled (e.g. a modal Save As dialog is open), fall through to DefWindowProc.
+            let _ = EnableWindow(hwnd, false);
+            let lp = LPARAM(((WM_MOUSEMOVE << 16) | (HTCLIENT & 0xffff)) as isize);
+            let handled = SendMessageW(hwnd, WM_SETCURSOR, Some(WPARAM(hwnd.0 as usize)), Some(lp));
+            assert_eq!(handled.0, 0);
+
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}

@@ -139,6 +139,8 @@
   "Screen sharing:": "Partajarea ecranului:",
   "Hide the overlay from other applications": "Ascunde suprapunerea de alte aplicații",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Dezactivat, astfel încât partajarea ecranului, un apel sau înregistratorul altcuiva arată cadrul înghețat, selecția și tot ce desenați pe el. Activat, suprapunerea e vizibilă doar pe ecranul dvs. — ceilalți văd în continuare desktopul real. Înregistrările proprii Reshot nu conțin niciodată suprapunerea.",
+  "Hide cursor movement from other applications": "Ascunde mișcarea cursorului față de alte aplicații",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Menține cursorul sistemului înghețat pe loc în partajările de ecran și înregistrări, în timp ce lucrezi cu un cursor virtual în overlay-ul ascuns. Când termini, cursorul își reia mișcarea din punctul în care s-a oprit.",
   "Folders:": "Foldere:",
   "Screenshots": "Capturi de ecran",
   "Videos": "Videoclipuri",

@@ -139,6 +139,8 @@
   "Screen sharing:": "画面共有：",
   "Hide the overlay from other applications": "ほかのアプリからオーバーレイを隠す",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "オフの場合、画面共有や通話、他人の録画ソフトには、静止した画面、選択範囲、その上に描いたすべてが映ります。オンにすると、オーバーレイはあなたの画面にだけ表示され、ほかの人には実際のデスクトップが見え続けます。Reshot 自身の録画にはどちらの場合もオーバーレイは含まれません。",
+  "Hide cursor movement from other applications": "他のアプリからカーソルの動きを隠す",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "非表示オーバーレイ内で仮想カーソルを使って操作している間、画面共有や録画上ではシステムカーソルをその場に固定します。終了すると、カーソルは固定された位置から再開します。",
   "Folders:": "フォルダー：",
   "Screenshots": "スクリーンショット",
   "Videos": "ビデオ",

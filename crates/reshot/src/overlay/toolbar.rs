@@ -354,10 +354,10 @@ impl Overlay {
     /// room), rising into place out of the tab.
     pub(super) fn render_flyout(
         &mut self,
-        toolbar_x: f32,
-        toolbar_y: f32,
+        (toolbar_x, toolbar_y): (f32, f32),
         strip_visible: bool,
         screen: (f32, f32, f32, f32),
+        chrome: &mut Vec<reshot_core::skia::Rect>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -370,7 +370,7 @@ impl Overlay {
                 self.closing_flyout = None;
             } else {
                 window.request_animation_frame();
-                out.push(self.flyout_element(kind, (1.0 - t).powi(3), false, geo, cx));
+                out.push(self.flyout_element(kind, (1.0 - t).powi(3), false, geo, None, cx));
             }
         }
         if let Some(f) = &self.flyout {
@@ -378,7 +378,7 @@ impl Overlay {
             if t < 1.0 {
                 window.request_animation_frame();
             }
-            out.push(self.flyout_element(f.kind, 1.0 - (1.0 - t).powi(3), true, geo, cx));
+            out.push(self.flyout_element(f.kind, 1.0 - (1.0 - t).powi(3), true, geo, Some(chrome), cx));
         }
         out
     }
@@ -391,6 +391,7 @@ impl Overlay {
         e: f32,
         interactive: bool,
         (toolbar_x, toolbar_y, strip_visible, screen): (f32, f32, bool, (f32, f32, f32, f32)),
+        chrome: Option<&mut Vec<reshot_core::skia::Rect>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (tab, items): (Tab, Vec<FlyoutEntry>) = match kind {
@@ -438,6 +439,9 @@ impl Overlay {
         }
         let fx = super::panel::clamp_to(toolbar_x + tab.x() + (BTN_W - fw) / 2.0, sl, sr - fw);
         let fy = super::panel::clamp_to(fy, st, sb - fh);
+        if let Some(rects) = chrome {
+            rects.push(reshot_core::skia::Rect::from_xywh(fx, fy + (1.0 - e) * 14.0, fw, fh));
+        }
 
         let mut col = div().flex().flex_col();
         for (id, path, w, h, tip, on, item) in items {
@@ -483,7 +487,12 @@ impl Overlay {
 
     /// The source picker, styled like the rest of the HUD. Everything starts checked (record
     /// all sound); unchecking windows narrows it to per-process loopback.
-    pub(super) fn render_source_menu(&self, screen: (f32, f32, f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_source_menu(
+        &self,
+        screen: (f32, f32, f32, f32),
+        chrome: &mut Vec<reshot_core::skia::Rect>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let m = self.source_menu.as_ref()?;
         let row = |id: ElementId, checked: Option<bool>, text: String| {
             div()
@@ -554,6 +563,7 @@ impl Overlay {
         let (mw, mh) = (320.0, (m.windows.len() as f32 + 5.0) * 24.0 + 16.0);
         let x = super::panel::clamp_to(m.x, sl, sr - mw);
         let y = super::panel::clamp_to(m.y - mh.min(520.0) - 4.0, st, sb - mh.min(520.0));
+        chrome.push(reshot_core::skia::Rect::from_xywh(x, y, mw, mh.min(520.0)));
         Some(
             div()
                 .id("source-menu")

@@ -139,6 +139,8 @@
   "Screen sharing:": "Képernyőmegosztás:",
   "Hide the overlay from other applications": "Fedőréteg elrejtése más alkalmazások elől",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Kikapcsolva, így a képernyőmegosztás, egy hívás vagy más felvevője a kimerevített képet, a kijelölést és mindent, amit rárajzol, megmutat. Bekapcsolva a fedőréteg csak az Ön kijelzőjén látszik — mindenki más továbbra is a valódi asztalt látja. A Reshot saját felvételei egyik esetben sem tartalmazzák a fedőréteget.",
+  "Hide cursor movement from other applications": "A kurzor mozgásának elrejtése más alkalmazások elől",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "A képernyőmegosztásokban és felvételekben egy helyben tartja a rendszerkurzort, miközben a rejtett fedvényen belül virtuális kurzorral dolgozol. Befejezéskor a kurzor onnan folytatja, ahol megállt.",
   "Folders:": "Mappák:",
   "Screenshots": "Képernyőképek",
   "Videos": "Videók",

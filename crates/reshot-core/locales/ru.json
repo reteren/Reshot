@@ -139,6 +139,8 @@
   "Screen sharing:": "Демонстрация экрана:",
   "Hide the overlay from other applications": "Скрывать оверлей от других программ",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Выключено, поэтому демонстрация экрана, звонок или чужая программа записи видят застывший кадр, выделение и всё, что вы на нём рисуете. Если включить, оверлей виден только на вашем экране — остальные продолжают видеть живой рабочий стол. Собственные записи Reshot не содержат оверлей в любом случае.",
+  "Hide cursor movement from other applications": "Скрывать движения курсора от других программ",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Удерживает системный курсор на месте в демонстрациях экрана и записях, пока вы работаете виртуальным курсором внутри скрытого оверлея. После завершения курсор продолжает движение из точки, где замер.",
   "Folders:": "Папки:",
   "Screenshots": "Снимки",
   "Videos": "Видео",

@@ -5,13 +5,13 @@
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, DispatchPhase, ElementInputHandler, InteractiveElement, IntoElement, KeyDownEvent,
     KeyUpEvent, ModifiersChangedEvent, MouseButton, ScrollWheelEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
-    Styled, Window, canvas, div, img, point, px, rgb, rgba, size,
+    Styled, Window, canvas, deferred, div, img, point, px, rgb, rgba, size,
 };
 use reshot_core::editor::DrawTool;
 use reshot_core::selection::Handle;
-use reshot_core::skia::Rect;
+use reshot_core::skia::{Contains, Point as SkPoint, Rect};
 
-use super::chrome::{self, ChromeScene};
+use super::chrome::{self, ChromeScene, VirtualCursorKind};
 use super::panel::{PANEL_WIDTH, clamp_to};
 use super::toolbar::{TOOLBAR_H, TOOLBAR_W};
 use super::{Drag, FrameHit, HANDLE_SIZE, Mode, Overlay};
@@ -24,6 +24,15 @@ impl Overlay {
     }
 
     fn cursor_style(&self) -> CursorStyle {
+        // `WDA_EXCLUDEFROMCAPTURE` hides the overlay's pixels, not the global system cursor; keep
+        // the plain arrow so screen shares do not see the cursor flip to a crosshair or handles.
+        if self.settings.overlay.hide_from_capture {
+            return CursorStyle::Arrow;
+        }
+        self.logical_cursor_style()
+    }
+
+    fn logical_cursor_style(&self) -> CursorStyle {
         if self.editor.is_dragging_text() { return CursorStyle::ClosedHand; }
         let handle_cursor = |h: Handle| match h {
             Handle::TopLeft | Handle::BottomRight => CursorStyle::ResizeUpLeftDownRight,
@@ -198,6 +207,9 @@ impl Render for Overlay {
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble {
                         e.update(cx, |this, cx| {
+                            if this.virtual_cursor.is_some() {
+                                cx.notify();
+                            }
                             if !this.panel_drag_move(ev, cx) {
                                 this.on_move(ev, cx);
                             }
@@ -242,6 +254,7 @@ impl Render for Overlay {
 
         // The selection's chrome: size badge, toolbar, strip, panel, flyout.
         let busy = self.drag != Drag::None || self.polygon.is_some() || self.editor.is_drawing();
+        let mut chrome_rects = Vec::new();
         if let Some(sel) = anchor.filter(|_| self.polygon.is_none()) {
             let screen_r = self.anchor_screen(sel);
             let screen = self.logical(screen_r);
@@ -259,13 +272,14 @@ impl Render for Overlay {
                 }
                 let x = clamp_to(x, sl, sr - TOOLBAR_W);
                 let y = clamp_to(y, st, sb - TOOLBAR_H);
+                chrome_rects.push(Rect::from_xywh(x, y, TOOLBAR_W, TOOLBAR_H));
                 root = root.child(self.render_toolbar(x, y, cx));
                 let bounds = Bounds::new(point(px(sl), px(st)), size(px(sr - sl), px(sb - st)));
-                let settings = self.render_settings(x, y, TOOLBAR_H, bounds, window, cx);
+                let settings = self.render_settings((x, y), TOOLBAR_H, bounds, &mut chrome_rects, window, cx);
                 let strip_visible = settings.is_some();
                 root = root.children(settings);
-                root = root.children(self.render_flyout(x, y, strip_visible, screen, window, cx));
-                root = root.children(self.render_source_menu(screen, cx));
+                root = root.children(self.render_flyout((x, y), strip_visible, screen, &mut chrome_rects, window, cx));
+                root = root.children(self.render_source_menu(screen, &mut chrome_rects, cx));
                 let _ = PANEL_WIDTH;
             }
         }
@@ -279,6 +293,38 @@ impl Render for Overlay {
         }
         if let Some(n) = &self.notice {
             root = root.child(Self::banner(n.clone(), rgba(0xB4231CE6), 24.0 + 40.0));
+        }
+        if let Some(vc) = &self.virtual_cursor
+            && vc.is_active()
+        {
+            let (sx, sy) = vc.position();
+            let (lx, ly) = ((sx - self.origin.0) as f32 / s, (sy - self.origin.1) as f32 / s);
+            let over_chrome = !busy
+                && !self.editor.is_dragging_text()
+                && chrome_rects.iter().any(|r| r.contains(SkPoint::new(lx, ly)));
+            let kind = if over_chrome {
+                VirtualCursorKind::Arrow
+            } else {
+                match self.logical_cursor_style() {
+                    CursorStyle::Crosshair => VirtualCursorKind::Crosshair,
+                    CursorStyle::IBeam => VirtualCursorKind::IBeam,
+                    CursorStyle::ResizeUpDown => VirtualCursorKind::ResizeNS,
+                    CursorStyle::ResizeLeftRight => VirtualCursorKind::ResizeEW,
+                    CursorStyle::ResizeUpLeftDownRight => VirtualCursorKind::ResizeNWSE,
+                    CursorStyle::ResizeUpRightDownLeft => VirtualCursorKind::ResizeNESW,
+                    _ => VirtualCursorKind::Arrow,
+                }
+            };
+            let cursor_layer = canvas(
+                |_, _, _| {},
+                move |bounds: Bounds<Pixels>, _, window, _| {
+                    let pos = point(bounds.origin.x + px(lx), bounds.origin.y + px(ly));
+                    chrome::paint_virtual_cursor(pos, kind, window);
+                },
+            )
+            .absolute()
+            .size_full();
+            root = root.child(deferred(cursor_layer).with_priority(100));
         }
         root
     }

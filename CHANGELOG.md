@@ -3,6 +3,22 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.5] - Unreleased (test build)
+
+### Added
+
+- Hide cursor movement from other applications (Settings ▸ Overlay, available when "Hide
+  the overlay from other applications" is on): freezes the system cursor in place on screen
+  shares and recordings via `ClipCursor` while reading raw mouse input (`WM_INPUT`) and
+  drawing a virtual cursor inside the hidden overlay. On exit, the real cursor resumes from
+  the exact point where it froze.
+
+### Fixed
+
+- When "Hide the overlay from other applications" is on, the overlay no longer switches the
+  system cursor to a crosshair, I-beam, hand or resize arrows, which previously remained
+  visible on screen shares despite `WDA_EXCLUDEFROMCAPTURE`.
+
 ## [1.4.4] - Unreleased (test build)
 
 ### Added

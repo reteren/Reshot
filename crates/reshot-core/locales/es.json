@@ -139,6 +139,8 @@
   "Screen sharing:": "Compartir pantalla:",
   "Hide the overlay from other applications": "Ocultar la superposición a otras aplicaciones",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Desactivado, para que al compartir pantalla, en una llamada o en la grabadora de otra persona se vea la imagen congelada, la selección y todo lo que dibujes. Activado, la superposición solo se ve en tu pantalla: los demás siguen viendo el escritorio real. Las grabaciones de Reshot nunca incluyen la superposición en ningún caso.",
+  "Hide cursor movement from other applications": "Ocultar el movimiento del cursor a otras aplicaciones",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Mantiene el cursor del sistema congelado en su sitio en pantallas compartidas y grabaciones mientras trabajas con un cursor virtual dentro de la superposición oculta. Al terminar, el cursor vuelve al punto donde quedó detenido.",
   "Folders:": "Carpetas:",
   "Screenshots": "Capturas",
   "Videos": "Vídeos",

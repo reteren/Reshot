@@ -116,7 +116,7 @@ pub fn open(cx: &mut App, vk: u32) {
             win::force_foreground(hwnd, game);
         });
         if game {
-            winutil::keep_over_game(cx, handle, raw);
+            winutil::keep_over_game(cx, handle, raw, None);
         }
     }
 }

@@ -62,7 +62,12 @@ pub fn after_update(cx: &App, f: impl FnOnce() + 'static) {
 /// bounded number of times. Re-asserting topmost touches no input state, so it keeps going at
 /// a slow tick: a game that re-asserts its own topmost every frame would otherwise bury the
 /// window a second after it appeared.
-pub fn keep_over_game<V: 'static>(cx: &mut App, handle: gpui::WindowHandle<V>, raw: isize) {
+pub fn keep_over_game<V: 'static>(
+    cx: &mut App,
+    handle: gpui::WindowHandle<V>,
+    raw: isize,
+    virtual_cursor: Option<std::sync::Arc<reshot_platform::cursor_freeze::VirtualCursor>>,
+) {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -78,15 +83,23 @@ pub fn keep_over_game<V: 'static>(cx: &mut App, handle: gpui::WindowHandle<V>, r
                 break; // the window is gone
             }
             let flag = Arc::clone(&won);
+            let vc = virtual_cursor.clone();
             let _ = cx.update(|cx| {
                 after_update(cx, move || {
                     let hwnd = win::hwnd(raw);
                     if stealing {
-                        // Side-effect free, unlike the rest of the unlock: a game re-confines
-                        // the pointer every frame until it accepts it lost the foreground.
-                        win::release_cursor_clip();
+                        if let Some(vc) = &vc {
+                            vc.reapply_clip();
+                        } else {
+                            // Side-effect free, unlike the rest of the unlock: a game re-confines
+                            // the pointer every frame until it accepts it lost the foreground.
+                            win::release_cursor_clip();
+                        }
                         if win::force_foreground(hwnd, false) {
                             flag.store(true, Ordering::Relaxed);
+                        }
+                        if let Some(vc) = &vc {
+                            vc.reapply_clip();
                         }
                     } else {
                         win::assert_topmost(hwnd);

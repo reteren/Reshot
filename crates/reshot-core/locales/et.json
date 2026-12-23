@@ -139,6 +139,8 @@
   "Screen sharing:": "Ekraani jagamine:",
   "Hide the overlay from other applications": "Peida ülekate teiste rakenduste eest",
   "Off, so a screen share, a call or someone else’s recorder shows the frozen frame, the selection and everything you draw on it. Turn it on and the overlay is visible on your display alone — everyone else keeps seeing the live desktop. Reshot’s own recordings never contain the overlay either way.": "Väljas, nii et ekraani jagamine, kõne või kellegi teise salvesti näitab külmutatud kaadrit, valikut ja kõike, mida sellele joonistate. Sees on ülekate nähtav ainult teie ekraanil — teised näevad endiselt päris töölauda. Reshoti enda salvestised ei sisalda ülekatet kunagi.",
+  "Hide cursor movement from other applications": "Peida kursori liikumine teiste rakenduste eest",
+  "Keeps the system cursor frozen in place on screen shares and recordings while you work with a virtual cursor inside the hidden overlay. When you finish, the cursor resumes from where it froze.": "Hoiab süsteemikursori ekraanijagamistes ja salvestustes paigal, kuni töötad peidetud ülekatte sees virtuaalse kursoriga. Lõpetamisel jätkab kursor kohast, kuhu see seisma jäi.",
   "Folders:": "Kaustad:",
   "Screenshots": "Kuvatõmmised",
   "Videos": "Videod",
